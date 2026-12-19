@@ -1405,7 +1405,12 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
         let ready = Self.prepared.flatMap { $0.matches(map) ? $0 : nil }
         Self.prepared = nil
-        revealFieldData = ready?.reveal
+        if let readyReveal = ready?.reveal, readyReveal.count == map.vertices.count {
+            revealFields = Self.makeSafeBuffer(device: device, readyReveal, minLength: 16)
+            revealFieldData = nil
+        } else {
+            revealFieldData = ready?.reveal
+        }
         provinceLines = chunkedBuffer(ready?.provinceLines ?? MapLayers.sdfProvinceLines(map).vertices, stride: 8, vertsPerPrimitive: 6, width: map.width, height: map.height)
         if let ready {
             rivers = chunkedBuffer(ready.rivers, stride: 4, vertsPerPrimitive: 3, width: map.width, height: map.height)
@@ -1429,28 +1434,41 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         if let start = map.meta.economy {
             setArmies(start.armies.filter { $0.troops > 0 }.enumerated().map { ArmySprite(army: $0.offset, x: $0.element.x, y: $0.element.y, unit: $0.element.unit, nation: $0.element.nation, selected: false) }, route: [])
         }
-        // v39.3.9：错峰延后后台州格索引、增量国界缓存与 3D 地形晕渲烘焙，削平开局切世界瞬间真机 Jetsam 内存尖峰并保 60/120fps 转场零卡顿。
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak self] in
-            self?.prepareSettlementLayout()
-        }
+        // v39.3.9：错峰延后后台州格索引、增量国界缓存与 3D 地形晕渲烘焙；
+        // 若正在播开局展卷动画（reveal < 0.99），自动延至展卷落位后再错峰执行，彻底消除开局动画中途主线程与 GPU 队列卡顿。
         let warmMap = map
         let warmWork = workRevision.replaceMap()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { [weak self] in
-            guard let self, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
-            DispatchQueue.global(qos: .utility).async { [weak self] in
-                let idx = CellMesh.provinceCellsIndex(map: warmMap)
-                let fc = MapLayers.IncrementalFrontierCache(map: warmMap)
-                DispatchQueue.main.async { [weak self] in
-                    guard let self, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
-                    if self.cellsByProvince.isEmpty { self.cellsByProvince = idx }
-                    if self.incrementalFrontierCache == nil { self.incrementalFrontierCache = fc }
+        let scheduleWarmups: (Double, Double, Double) -> Void = { [weak self] settleDelay, indexDelay, reliefDelay in
+            guard let owner = self else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + settleDelay) { [weak owner] in
+                guard let self = owner, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
+                if self.reveal < 0.99 { self.postRevealWarmupPending = true; return }
+                self.prepareSettlementLayout()
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + indexDelay) { [weak owner] in
+                guard let self = owner, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
+                if self.reveal < 0.99 { self.postRevealWarmupPending = true; return }
+                DispatchQueue.global(qos: .utility).async { [weak owner] in
+                    let idx = CellMesh.provinceCellsIndex(map: warmMap)
+                    let fc = MapLayers.IncrementalFrontierCache(map: warmMap)
+                    DispatchQueue.main.async { [weak owner] in
+                        guard let self = owner, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
+                        if self.cellsByProvince.isEmpty { self.cellsByProvince = idx }
+                        if self.incrementalFrontierCache == nil { self.incrementalFrontierCache = fc }
+                    }
                 }
             }
+            DispatchQueue.main.asyncAfter(deadline: .now() + reliefDelay) { [weak owner] in
+                guard let self = owner, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
+                if self.reveal < 0.99 { self.postRevealWarmupPending = true; return }
+                self.postRevealWarmup = nil
+                self.bakeProceduralReliefAsync(for: warmMap)
+            }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.85) { [weak self] in
-            guard let self, !self.released, self.workRevision.acceptsGeometry(warmWork) else { return }
-            self.bakeProceduralReliefAsync(for: warmMap)
+        postRevealWarmup = {
+            scheduleWarmups(0.08, 0.28, 0.62)
         }
+        scheduleWarmups(0.25, 0.45, 0.85)
     }
 
     /// 热更下载完成或切换时代时清理共享管线里的旧兵模贴图缓存，确保新 `EraUnits/` 即刻生效。
@@ -1513,6 +1531,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
         revealFields = nil
         revealFieldData = nil
         revealTerrain = nil
+        postRevealWarmupPending = false
+        postRevealWarmup = nil
         invalidateLandscape()
         seaSource.removeAll(keepingCapacity: false)
         seaMask.removeAll(keepingCapacity: false)
@@ -1924,6 +1944,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
     var onOutlines: (() -> Void)?
 
     var reveal: Float = 1
+    var postRevealWarmupPending = false
+    var postRevealWarmup: (() -> Void)?
     var base: (land: [Float], terrain: [Float], owners: [Int], palette: [RGB])? { didSet { revealTerrain = nil } }
     var revealFields: MTLBuffer?
     var revealFieldData: [Float]?

@@ -107,78 +107,80 @@ struct MenuSheet: View {
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
+                // 静态入口与世局工具首帧立即呈现，避免打开菜单出现大段留白再突然弹入；在线账号卡延后挂载在下方不推挤上方行位。
+                SectionLabel("世局工具")
+                Group2 {
+                    Button { activeModal = .creating } label: {
+                        MenuRow(symbol: "globe.asia.australia", title: "开辟新世界")
+                    }.buttonStyle(.giltRow)
+                    Divider2()
+                    Button {
+                        GameFeel.shared.tap()
+                        if let saved = model.saveCurrentWorldAsCustomScenario() {
+                            GameFeel.shared.notify(.success)
+                            say("已收录为自建副本「\(saved.title)」并生成高清地图封面")
+                        } else {
+                            say("当前尚未加载世界地图")
+                        }
+                    } label: { MenuRow(symbol: "photo.on.rectangle", title: "收录当前世界为自建副本") }.buttonStyle(.giltRow)
+                    Divider2()
+                    Button { GameFeel.shared.tap(); activeModal = .workshopOpen } label: { MenuRow(symbol: "wand.and.stars", title: "天命工坊") }.buttonStyle(.giltRow)
+                    Divider2()
+                    Button {
+                        GameFeel.shared.tap()
+                        activeModal = .routeSheetOpen
+                        Task { await model.probeAllRoutes() }
+                    } label: { MenuRow(symbol: "antenna.radiowaves.left.and.right", title: "算力引擎与云服线路") }.buttonStyle(.giltRow)
+                    Divider2()
+                    Button { openEdicts() } label: { MenuRow(symbol: "scroll.fill", title: "天下诏令与规则") }.buttonStyle(.giltRow)
+                    Divider2()
+                    Button {
+                        eraText = model.state?.era ?? ""
+                        yearText = "\(model.state?.displayYear ?? 1)"
+                        activeModal = .calendar
+                    } label: { MenuRow(symbol: "calendar", title: "纪年与日期") }.buttonStyle(.giltRow)
+                    Divider2()
+                    Button { wallpaper() } label: { MenuRow(symbol: "photo.on.rectangle", title: "壁纸观景模式") }.buttonStyle(.giltRow)
+                    Divider2()
+                    Button {
+                        guard !uploadingCloud else { return }
+                        uploadingCloud = true
+                        Task {
+                            defer { uploadingCloud = false }
+                            let res = await model.uploadCurrentToCloud()
+                            switch res {
+                            case .success(let card):
+                                GameFeel.shared.notify(.success)
+                                say("已上传云端存档「\(card.title)」（\(card.sizeText)）")
+                            case .failure(let err):
+                                GameFeel.shared.notify(.error)
+                                say(err.localizedDescription)
+                            }
+                        }
+                    } label: {
+                        MenuRow(symbol: "icloud.and.arrow.up", title: uploadingCloud ? "正在上传云端存档…" : "上传当前世界至云端存档")
+                    }
+                    .buttonStyle(.giltRow)
+                    .disabled(uploadingCloud)
+                    .opacity(uploadingCloud ? 0.6 : 1)
+                    Divider2()
+                    Button { Task { if let url = await model.exportCopy() { activeModal = .exported(url) } } } label: { MenuRow(symbol: "square.and.arrow.up", title: "导出存档备份") }.buttonStyle(.giltRow)
+                    Divider2()
+                    Button { importing = true } label: { MenuRow(symbol: "tray.and.arrow.down", title: "导入外部存档") }.buttonStyle(.giltRow)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+
+                Group2 {
+                    Button { activeModal = .notes } label: { MenuRow(symbol: "sparkles", title: "本版新增与更新内容") }.buttonStyle(.giltRow)
+                    Divider2()
+                    Button { close(); model.backToTitle() } label: { MenuRow(symbol: "house", title: "返回标题画面") }.buttonStyle(.giltRow)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
+
                 if StatisticsRead.OpeningBudget.shouldMountDeferredSection(
                     settled: drawerSettled, reducedMotion: reduceMotion) {
                     MenuCloudAccountCard { loggedIn in
                         activeModal = loggedIn ? .hubOpen : .authOpen
-                    }
-                    .padding(.horizontal, Theme.Layout.pageInset)
-                    SectionLabel("世局工具")
-                    Group2 {
-                        Button { activeModal = .creating } label: {
-                            MenuRow(symbol: "globe.asia.australia", title: "开辟新世界")
-                        }.buttonStyle(.giltRow)
-                        Divider2()
-                        Button {
-                            GameFeel.shared.tap()
-                            if let saved = model.saveCurrentWorldAsCustomScenario() {
-                                GameFeel.shared.notify(.success)
-                                say("已收录为自建副本「\(saved.title)」并生成高清地图封面")
-                            } else {
-                                say("当前尚未加载世界地图")
-                            }
-                        } label: { MenuRow(symbol: "photo.on.rectangle", title: "收录当前世界为自建副本") }.buttonStyle(.giltRow)
-                        Divider2()
-                        Button { GameFeel.shared.tap(); activeModal = .workshopOpen } label: { MenuRow(symbol: "wand.and.stars", title: "天命工坊") }.buttonStyle(.giltRow)
-                        Divider2()
-                        Button {
-                            GameFeel.shared.tap()
-                            activeModal = .routeSheetOpen
-                            Task { await model.probeAllRoutes() }
-                        } label: { MenuRow(symbol: "antenna.radiowaves.left.and.right", title: "算力引擎与云服线路") }.buttonStyle(.giltRow)
-                        Divider2()
-                        Button { openEdicts() } label: { MenuRow(symbol: "scroll.fill", title: "天下诏令与规则") }.buttonStyle(.giltRow)
-                        Divider2()
-                        Button {
-                            eraText = model.state?.era ?? ""
-                            yearText = "\(model.state?.displayYear ?? 1)"
-                            activeModal = .calendar
-                        } label: { MenuRow(symbol: "calendar", title: "纪年与日期") }.buttonStyle(.giltRow)
-                        Divider2()
-                        Button { wallpaper() } label: { MenuRow(symbol: "photo.on.rectangle", title: "壁纸观景模式") }.buttonStyle(.giltRow)
-                        Divider2()
-                        Button {
-                            guard !uploadingCloud else { return }
-                            uploadingCloud = true
-                            Task {
-                                defer { uploadingCloud = false }
-                                let res = await model.uploadCurrentToCloud()
-                                switch res {
-                                case .success(let card):
-                                    GameFeel.shared.notify(.success)
-                                    say("已上传云端存档「\(card.title)」（\(card.sizeText)）")
-                                case .failure(let err):
-                                    GameFeel.shared.notify(.error)
-                                    say(err.localizedDescription)
-                                }
-                            }
-                        } label: {
-                            MenuRow(symbol: "icloud.and.arrow.up", title: uploadingCloud ? "正在上传云端存档…" : "上传当前世界至云端存档")
-                        }
-                        .buttonStyle(.giltRow)
-                        .disabled(uploadingCloud)
-                        .opacity(uploadingCloud ? 0.6 : 1)
-                        Divider2()
-                        Button { Task { if let url = await model.exportCopy() { activeModal = .exported(url) } } } label: { MenuRow(symbol: "square.and.arrow.up", title: "导出存档备份") }.buttonStyle(.giltRow)
-                        Divider2()
-                        Button { importing = true } label: { MenuRow(symbol: "tray.and.arrow.down", title: "导入外部存档") }.buttonStyle(.giltRow)
-                    }
-                    .padding(.horizontal, Theme.Layout.pageInset)
-
-                    Group2 {
-                        Button { activeModal = .notes } label: { MenuRow(symbol: "sparkles", title: "本版新增与更新内容") }.buttonStyle(.giltRow)
-                        Divider2()
-                        Button { close(); model.backToTitle() } label: { MenuRow(symbol: "house", title: "返回标题画面") }.buttonStyle(.giltRow)
                     }
                     .padding(.horizontal, Theme.Layout.pageInset)
                 }

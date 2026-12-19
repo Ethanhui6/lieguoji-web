@@ -141,11 +141,18 @@ struct TitleWorldsSheet: View {
         VStack(spacing: 0) {
             GiltNavBar(title: "舆图", subtitle: "最近世界 · 地图与卷宗", trailingText: "关闭", onTrailing: { dismiss() })
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
+                    SectionLabel("最近世界")
                     if let list {
                         if list.rows.isEmpty {
-                            Text(list.needsRecovery ? "未找到可直接续玩的世界。" : "尚无本机进度。新建世界或从地图开始。")
-                                .font(Theme.body).foregroundStyle(Theme.ink2)
+                            Group2 {
+                                Text(list.needsRecovery ? "未找到可直接续玩的世界。" : "尚无本机进度，可新建世界或导入地图开启推演。")
+                                    .font(Theme.body)
+                                    .foregroundStyle(Theme.ink2)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                    .padding(16)
+                            }
+                            .padding(.horizontal, Theme.Layout.pageInset)
                         } else {
                             Group2 {
                                 ForEach(list.rows) { row in
@@ -153,14 +160,29 @@ struct TitleWorldsSheet: View {
                                     recent(row)
                                 }
                             }
+                            .padding(.horizontal, Theme.Layout.pageInset)
                         }
                         if list.needsRecovery {
-                            Text("有存档需要在世界卷宗中核对，已保留原件。")
-                                .font(Theme.label).foregroundStyle(Theme.ink)
+                            Group2 {
+                                HStack(spacing: 10) {
+                                    PhosphorIcon(glyph: .archive, size: 17, weight: .light).foregroundStyle(Theme.goldDeep)
+                                    Text("有存档需要在世界卷宗中核对，已为您保留原件。")
+                                        .font(Theme.label)
+                                        .foregroundStyle(Theme.ink)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(14)
+                            }
+                            .padding(.horizontal, Theme.Layout.pageInset)
                         }
                     } else {
-                        ProgressView("核对本机进度").frame(minHeight: 44)
+                        Group2 {
+                            InkBusy(text: "正在核对本机进度…")
+                                .padding(16)
+                        }
+                        .padding(.horizontal, Theme.Layout.pageInset)
                     }
+                    SectionLabel("快速入口")
                     Group2 {
                         link("世界卷宗", glyph: .books, action: onArchive)
                         Divider2()
@@ -168,12 +190,14 @@ struct TitleWorldsSheet: View {
                         Divider2()
                         link("导入地图", glyph: .globe, action: onMap)
                     }
+                    .padding(.horizontal, Theme.Layout.pageInset)
                 }
-                .padding(GiltTokens.Space.pageMargin)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
             }
+            .scrollIndicators(.hidden)
         }
         .disabled(opening)
-        .background(Theme.folioSurface)
         .task {
             let primary = GameModel.saveURL, backup = GameModel.backupSaveURL
             let index = GameModel.currentCardURL, folder = GameModel.archiveFolder
@@ -268,14 +292,20 @@ struct TitleConnectionsSheet: View {
         VStack(spacing: 0) {
             GiltNavBar(title: "连接与线路", subtitle: mode, trailingText: "关闭", onTrailing: { dismiss() })
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: 14) {
+                    SectionLabel("行宫与线路状态")
                     Group2 {
                         VStack(alignment: .leading, spacing: 6) {
-                            if let server = platform.server {
-                                Text([server.name, server.region].filter { !$0.isEmpty }.joined(separator: " · "))
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(ping != nil ? Theme.jade : (refreshing ? Theme.goldDeep : Theme.inkSoft))
+                                    .frame(width: 7, height: 7)
+                                    .accessibilityHidden(true)
+                                Text(platform.server.map { [$0.name, $0.region].filter { !$0.isEmpty }.joined(separator: " · ") } ?? "行宫服务")
                                     .font(Theme.section)
+                                Spacer(minLength: 8)
+                                PaperTag(text: apiStatus, color: ping != nil ? Theme.tealInk : Theme.ink2, size: 11)
                             }
-                            Text("行宫服务 · " + apiStatus).font(Theme.body)
                             if let measured {
                                 Text("上次检查 \(measured.formatted(date: .abbreviated, time: .standard))")
                                     .font(Theme.label).foregroundStyle(Theme.ink2)
@@ -288,27 +318,41 @@ struct TitleConnectionsSheet: View {
                         Button { refreshID += 1 } label: {
                             HStack(spacing: 6) {
                                 PhosphorIcon(glyph: .refresh, size: 17, weight: .light)
-                                Text(refreshing || model.probingRoutes ? "正在检查" : "重新检查线路")
+                                Text(refreshing || model.probingRoutes ? "正在检查线路…" : "重新检查线路")
                             }
                             .font(Theme.body).foregroundStyle(Theme.tealInk)
                             .frame(maxWidth: .infinity, minHeight: 48).contentShape(Rectangle())
                         }
-                        .buttonStyle(.giltStandard).disabled(busy || ShotTour.on)
+                        .buttonStyle(.giltRow).disabled(busy || ShotTour.on)
                     }
-                    Text("下次远程连接").font(Theme.section)
+                    .padding(.horizontal, Theme.Layout.pageInset)
+
+                    SectionLabel("下次远程连接")
                     Text(custom ? "已配置自定服务。内置线路只供测速，保留现有地址。" :
                             "点击可用直连线路保存偏好。未连通时自动择线，不会改变当前对局或启用远程推演。")
                         .font(Theme.label).foregroundStyle(Theme.ink2)
+                        .padding(.horizontal, Theme.Layout.pageInset)
                     routeRows
-                    if let message { Text(message).font(Theme.body).foregroundStyle(Theme.tealInk) }
+                        .padding(.horizontal, Theme.Layout.pageInset)
+                    if let message {
+                        Text(message)
+                            .font(Theme.body)
+                            .foregroundStyle(Theme.tealInk)
+                            .padding(.horizontal, Theme.Layout.pageInset)
+                    }
                     if measured != nil && !busy && !model.computeRoutes.contains(where: { $0.rttMs != nil && $0.id != "lan-udp" }) {
-                        Text("暂时没有可选直连线路。可稍后重试。").font(Theme.label).foregroundStyle(Theme.ink2)
+                        Text("暂时没有可选直连线路，可稍后重试。")
+                            .font(Theme.label)
+                            .foregroundStyle(Theme.ink2)
+                            .padding(.horizontal, Theme.Layout.pageInset)
                     }
                 }
-                .foregroundStyle(Theme.ink).padding(GiltTokens.Space.pageMargin)
+                .foregroundStyle(Theme.ink)
+                .padding(.top, 12)
+                .padding(.bottom, 28)
             }
+            .scrollIndicators(.hidden)
         }
-        .background(Theme.folioSurface)
         .task(id: refreshID) {
             guard !ShotTour.on else { return }
             refreshing = true

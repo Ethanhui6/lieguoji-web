@@ -14,11 +14,11 @@ import LieguojiCore
             clock.submitted(at: .nan, serial: 4)
             clock.submitted(at: 9, serial: 4)
             let first = 10 + delay
-            precondition(abs(clock.elapsed(at: first) - max(0, delay - 0.45)) < 1e-8)
+            precondition(abs(clock.elapsed(at: first) - max(0, delay - 0.25)) < 1e-8)
             clock.submitted(at: first, serial: 4)
             clock.submitted(at: first + 0.25, serial: 4)
-            for duration in [3.2, 6.8] {
-                let end = 10 + min(0.45, delay) + duration
+            for duration in [2.6, 4.4] {
+                let end = 10 + min(0.25, delay) + duration
                 precondition(abs(clock.elapsed(at: end) - duration) < 1e-8)
                 let direct = OpeningFrameClock(requested: 10, serial: 4, moving: false)
                 precondition(abs(direct.elapsed(at: first) - delay) < 1e-8)
@@ -37,15 +37,15 @@ import LieguojiCore
             precondition(poses[0].scale < poses[1].scale && poses[1].scale < poses[2].scale)
             precondition(poses[2].scale < poses[3].scale && poses[3].scale > poses[4].scale)
             precondition(poses[4].scale > poses[5].scale && poses[5] == target)
-            precondition(flight.sample(0.12) == poses[0])
-            precondition(flight.sample(0.85) == target)
+            precondition(flight.sample(OpeningCameraFlight.departure) == poses[0])
+            precondition(flight.sample(OpeningCameraFlight.settled) == target)
             // Follow a country near the far coast, not just a central capital.
             let coast = MapCamera(centerX: 1460, centerY: 220, scale: target.scale * 1.85)
             let across = OpeningCameraFlight(target: coast, map: map, viewport: vp, capitals: [])
-            let start = across.sample(0.12), mid = across.sample(0.34), peak = across.sample(0.56)
+            let start = across.sample(OpeningCameraFlight.departure), mid = across.sample(0.32), peak = across.sample(OpeningCameraFlight.peak)
             precondition(mid.centerX > (start.centerX + peak.centerX) / 2 && mid.centerX < peak.centerX)
-            precondition(across.sample(0.85) == coast && across.sample(1) == coast)
-            let near = flight.sample(0.58)
+            precondition(across.sample(OpeningCameraFlight.settled) == coast && across.sample(1) == coast)
+            let near = flight.sample(OpeningCameraFlight.peak)
             precondition(near.scale >= target.scale * 1.25 - 1e-8)
             precondition(abs(near.centerX - anchor.x) < 1e-8)
             precondition(flight.sample(OpeningCameraFlight.settled) == target)

@@ -753,9 +753,12 @@ struct StatisticsSheet: View {
                     }
                     .buttonStyle(.giltRow).padding(.horizontal, Theme.Layout.pageInset)
                 } else if current == nil {
-                    ProgressView().controlSize(.small)
-                        .frame(maxWidth: .infinity, minHeight: 52)
-                        .accessibilityLabel("正在读取排行")
+                    Group2 {
+                        InkBusy(text: "正在汇总各国排行…")
+                            .padding(16)
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
+                    .padding(.bottom, 12)
                 }
                 if podiumCount > 0 {
                     let pick: (GiltBarChartItem) -> Void = { picked in

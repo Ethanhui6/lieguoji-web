@@ -331,7 +331,8 @@ struct RegionalAtlasView: View {
                         }
                 }
             } else {
-                ProgressView("展开舆图").font(Theme.caption).tint(Theme.tealInk)
+                InkBusy(text: "正在展开舆图…")
+                    .frame(maxWidth: 180)
             }
         }
         .onChange(of: focusRequest?.syncToken) { _, _ in

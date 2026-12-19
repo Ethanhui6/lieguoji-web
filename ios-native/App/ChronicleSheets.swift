@@ -379,11 +379,6 @@ struct ChronicleSheet: View {
                         replayBannerActions(fullWidth: true)
                     }
                 }
-            } else if !mountDetails {
-                VStack(alignment: .leading, spacing: 10) {
-                    replayBannerHeading(fixedText: false)
-                    HStack(spacing: 8) { replayBannerActions(fullWidth: true) }
-                }
             } else {
                 ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 12) {
@@ -421,7 +416,13 @@ struct ChronicleSheet: View {
             .padding(.horizontal, Theme.Layout.pageInset)
         }
 
-        if groups.isEmpty && annalsReady {
+        if groups.isEmpty && !annalsReady {
+            Group2 {
+                InkBusy(text: "正在翻阅本世史册…")
+                    .padding(16)
+            }
+            .padding(.horizontal, Theme.Layout.pageInset)
+        } else if groups.isEmpty && annalsReady {
             Group2 {
                 Row(label: "史册记载", value: keyword.isEmpty && nationFilter == nil && filterYear == nil ? "尚无记载" : "未找到相符的纪事")
             }

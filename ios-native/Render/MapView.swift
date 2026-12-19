@@ -1179,13 +1179,20 @@ struct MapView: UIViewRepresentable {
                 CATransaction.commit()
             }
             if !placed {
-                // 开卷前直接摆好落点，沿用同一段飞行、跳过和手势接管。
+                // 开卷前直接摆好落点，若开局飞行时钟已在运行则首帧直接从全景起飞，杜绝先闪放大再回跳全景。
                 if let site = controller.takeOpeningSite(for: worldID) {
                     renderer.camera = ScenarioOpeningFocus.camera(at: site, map: mapSize, viewport: viewport)
                 } else {
                     renderer.camera = MapCamera.opening(for: map, viewport: viewport)
                 }
                 placed = true
+                if let c = controller.revealClock, c.push, !controller.revealDone {
+                    prepareOpeningFlight()
+                    if let flight = openingFlight {
+                        let startStage = controller.revealNow ?? c.from
+                        renderer.camera = flight.sample(startStage)
+                    }
+                }
             }
             // UIKit can lay out a metrics label or another sibling mid-flight.
             // Only a new viewport should interrupt the moving canvas with a full layout.
@@ -1444,16 +1451,18 @@ struct MapView: UIViewRepresentable {
             let vpSize = mtk.bounds.size
             guard vpSize.width.isFinite, vpSize.height.isFinite, vpSize.width > 0, vpSize.height > 0 else { return }
             let clamped = renderer.camera
-            let changedOverview = !mapFrozenForSheet && syncOverview(renderer, size: vpSize)
+            let isRevealing = renderer.reveal < 0.99
+            let revealingMotion = openingFlight != nil && renderer.reveal < OpeningCameraFlight.settled
+            let changedOverview = !mapFrozenForSheet && !isRevealing && syncOverview(renderer, size: vpSize)
             // The overlay canvas may be moving as a single layer. Metal still follows this frame's camera.
-            if !mapFrozenForSheet, let next = combatLens.move(camera: clamped, viewport: vpSize) {
+            if !mapFrozenForSheet && !isRevealing, let next = combatLens.move(camera: clamped, viewport: vpSize) {
                 renderer.setGPUEffects(next.effects, encircledPoints: next.encircled)
             }
             let clipRect = mapScreenRect(camera: clamped, viewport: vpSize)
             let fullBounds = CGRect(origin: .zero, size: vpSize)
-            let activelyMoving = panning || pinching || rotating || isFlinging || animation != nil
+            let activelyMoving = panning || pinching || rotating || isFlinging || animation != nil || revealingMotion
             let fastGesture = activelyMoving && !fromLayout && !forceSync
-            if !mapFrozenForSheet, shownWarArrows, !renderer.portraitOverview.active,
+            if !mapFrozenForSheet && !isRevealing, shownWarArrows, !renderer.portraitOverview.active,
                !shownEffects.arrows.isEmpty,
                let selected = battleArrows.update(shownEffects.arrows, camera: clamped, viewport: vpSize,
                    military: controller.viewKey == "military", changed: false, settled: !activelyMoving, protecting: controller.route) {
@@ -1567,7 +1576,8 @@ struct MapView: UIViewRepresentable {
             var result = camera.clamped(map: mapSize, viewport: (width, height), margin: pageMargin(at: camera.scale))
             let weight = result.portraitFrameWeight(viewport: size, mapWidth: mapSize.width, fitScale: fitScale)
             guard weight > 0 else { return result }
-            let metrics = controller.labelHUD.portraitMetrics(in: size)
+            // 使用按屏幕尺寸确定的基准顶底留白，避免点选部队微操条、天气条或顶部提示开关时背景地图上下跳动。
+            let metrics = PortraitFramePolicy.chromeMetrics(width: size.width, height: size.height, wars: 0, dateChars: 10)
             let shift = PortraitFramePolicy.portraitOpticalCenterShift(viewportHeight: Float(height),
                 topClearance: Float(metrics.topClearance), bottomClearance: Float(metrics.bottomClearance),
                 scale: Float(result.scale), overviewActive: true)
@@ -1590,7 +1600,9 @@ struct MapView: UIViewRepresentable {
             let clamped = framedCamera(c, viewport: vpSize, fitScale: b.lowerBound)
             renderer.camera = clamped
             if panelReturn != nil, prevCam != clamped { panelReturn?.finish() }
-            updateLens(for: renderer, viewport: vp)
+            if renderer.reveal >= 0.99 {
+                updateLens(for: renderer, viewport: vp)
+            }
             if mapFrozenForSheet {
                 if prevCam != clamped { sheetCoveredCameraDirty = true }
                 return
@@ -2368,9 +2380,13 @@ struct MapView: UIViewRepresentable {
             let finish = stage >= OpeningCameraFlight.settled || UIAccessibility.isReduceMotionEnabled
                 || !controller.play.introCamera
             let next = finish ? flight.target : flight.sample(stage)
-            if finish { openingFlight = nil }
-            guard next != camera else { return false }
-            set(next, skipLabels: stage < 0.80)
+            if finish {
+                openingFlight = nil
+                renderer?.metalLabels?.isInteracting = false
+                labels?.setInteracting(false)
+            }
+            guard next != camera || finish else { return false }
+            set(next, skipLabels: !finish && stage < 0.80)
             return true
         }
 
@@ -2409,6 +2425,10 @@ struct MapView: UIViewRepresentable {
                 labels?.alpha = 1
                 effects.alpha = 1
                 syncTroopVisibility(reveal: finalT)
+                if let mtk, finalT >= 0.99 {
+                    _ = syncOverview(renderer, size: mtk.bounds.size)
+                    updateLens(for: renderer, viewport: viewport)
+                }
                 if controller.drifting { startDrift() }
                 return false
             }
@@ -2424,8 +2444,12 @@ struct MapView: UIViewRepresentable {
                 stopFrameLink()
                 return
             }
-            let revealing = advanceReveal()
             let waiting = renderer?.surface.isAwaitingFrame == true
+            if controller.revealClock != nil && waiting && !controller.revealDone {
+                pace(l, to: .full)
+                return
+            }
+            let revealing = advanceReveal()
             if let pending = pendingCamera {
                 pace(l, to: .full)
                 // Gesture recognizers accumulate against pendingCamera.

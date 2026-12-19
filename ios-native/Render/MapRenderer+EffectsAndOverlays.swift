@@ -634,6 +634,14 @@ extension MapRenderer {
     func setReveal(_ t: Float) {
         reveal = max(0, min(1, t))
         if base == nil { recolor() }
+        if reveal < 1 {
+            _ = revealBuffers()
+        } else if postRevealWarmupPending {
+            postRevealWarmupPending = false
+            let run = postRevealWarmup
+            postRevealWarmup = nil
+            run?()
+        }
     }
     func revealBuffers() -> (fields: MTLBuffer, terrain: MTLBuffer)? {
         guard let base else { return nil }

@@ -658,7 +658,6 @@ struct Group2: View {
             shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.95)
                 .allowsHitTesting(false)
         )
-        .giltCardAppear(delay: 0.02, offsetY: 8)
     }
 }
 

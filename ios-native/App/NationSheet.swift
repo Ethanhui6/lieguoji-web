@@ -270,12 +270,16 @@ struct NationSheet: View {
                     if tab == .overview, overviewSub == nil {
                         quickActions(state: state, map: map, owner: key.owner)
                     }
-                    if showBody {
-                        if let shownInfo {
-                            tabContent(shownInfo, map, state)
-                        } else {
-                            PanelPending(failed: failed, busy: true) { Task { await reload() } }
+                    if let shownInfo {
+                        tabContent(shownInfo, map, state)
+                    } else if showBody {
+                        PanelPending(failed: failed, busy: true) { Task { await reload() } }
+                    } else {
+                        Group2 {
+                            InkBusy(text: "正在调阅国情奏报…")
+                                .padding(16)
                         }
+                        .padding(.horizontal, Theme.Layout.pageInset)
                     }
                     }
                 }

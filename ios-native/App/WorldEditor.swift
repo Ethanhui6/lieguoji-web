@@ -179,52 +179,53 @@ struct WorldEditorSheet: View {
                     editorToolButton("定为圣地", glyph: .crown) { brush("定圣地") { p in await model.setHolyProvince(p) } }
                 }
             }
-            if mountDetails {
-                quickSection("叛乱规则") {
-                    RebelModeSelector(selection: $rebelMode, compact: true, disabled: rebelBusy) { nextMode in
-                        guard !rebelBusy else { return }
-                        rebelRevision &+= 1
-                        rebelBusy = true
-                        let world = model.worldID, epoch = model.worldEpoch
-                        Task {
-                            defer { rebelBusy = false }
-                            guard world == model.worldID, epoch == model.worldEpoch else { return }
-                            let err = await model.setRebelMode(nextMode)
-                            guard world == model.worldID, epoch == model.worldEpoch else { return }
-                            if err == nil {
-                                rebelMode = nextMode
-                                model.recentRebelMode = (model.panelSnapshotKey(tab: "brush"), nextMode)
-                            }
-                            let ok = nextMode == "off" ? "已关闭全局叛乱" : (nextMode == "historical" ? "已切为历史拟真叛乱" : "已切为经典乱世叛乱")
-                            report(err, ok)
+            quickSection("叛乱规则") {
+                RebelModeSelector(selection: $rebelMode, compact: true, disabled: rebelBusy) { nextMode in
+                    guard !rebelBusy else { return }
+                    rebelRevision &+= 1
+                    rebelBusy = true
+                    let world = model.worldID, epoch = model.worldEpoch
+                    Task {
+                        defer { rebelBusy = false }
+                        guard world == model.worldID, epoch == model.worldEpoch else { return }
+                        let err = await model.setRebelMode(nextMode)
+                        guard world == model.worldID, epoch == model.worldEpoch else { return }
+                        if err == nil {
+                            rebelMode = nextMode
+                            model.recentRebelMode = (model.panelSnapshotKey(tab: "brush"), nextMode)
                         }
-                    }
-                    Text("可随时在局中实时切换「关闭叛乱 / 历史拟真 / 经典乱世」，即时生效。")
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                }
-                .task(id: model.worldEpoch) { await readRebelMode() }
-                quickSection("城防与民生") {
-                    editorToolGrid(columns: 2) {
-                        editorToolButton("筑要塞", glyph: .fortress) { brush("筑要塞") { p in await model.editProvince(p, population: nil, fortress: true) } }
-                        editorToolButton("拆要塞", glyph: .trash) { brush("拆要塞") { p in await model.editProvince(p, population: nil, fortress: false) } }
-                        editorToolButton("人口倍增", glyph: .person) { brush("人口倍增") { p in await scale(p, 2) } }
-                        editorToolButton("人口减半", glyph: .minus, destructive: true) { brush("人口减半") { p in await scale(p, 0.5) } }
+                        let ok = nextMode == "off" ? "已关闭全局叛乱" : (nextMode == "historical" ? "已切为历史拟真叛乱" : "已切为经典乱世叛乱")
+                        report(err, ok)
                     }
                 }
-                quickSection("天灾") {
-                    editorToolGrid(columns: 3) {
-                        editorToolButton("降瘟疫", glyph: .fire, destructive: true) { brush("降瘟疫") { p in await model.provinceDisaster(p, kind: "plague") } }
-                        editorToolButton("降饥荒", glyph: .fire, destructive: true) { brush("降饥荒") { p in await model.provinceDisaster(p, kind: "famine") } }
-                        editorToolButton("平息灾情", glyph: .peace) { brush("平息灾情") { p in await model.provinceDisaster(p, kind: nil) } }
-                    }
-                }
-                Text("选好笔刷后，一指点按或划过州郡即可落笔，两指移动地图，点顶部「完成」结束。")
-                    .font(Theme.label).foregroundStyle(Theme.ink2)
+                Text("可随时在局中实时切换「关闭叛乱 / 历史拟真 / 经典乱世」，即时生效。")
+                    .font(Theme.caption)
+                    .foregroundStyle(Theme.ink2)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, Theme.Layout.pageInset)
             }
+            .task(id: mountDetails ? model.worldEpoch : -1) {
+                guard mountDetails else { return }
+                await readRebelMode()
+            }
+            quickSection("城防与民生") {
+                editorToolGrid(columns: 2) {
+                    editorToolButton("筑要塞", glyph: .fortress) { brush("筑要塞") { p in await model.editProvince(p, population: nil, fortress: true) } }
+                    editorToolButton("拆要塞", glyph: .trash) { brush("拆要塞") { p in await model.editProvince(p, population: nil, fortress: false) } }
+                    editorToolButton("人口倍增", glyph: .person) { brush("人口倍增") { p in await scale(p, 2) } }
+                    editorToolButton("人口减半", glyph: .minus, destructive: true) { brush("人口减半") { p in await scale(p, 0.5) } }
+                }
+            }
+            quickSection("天灾") {
+                editorToolGrid(columns: 3) {
+                    editorToolButton("降瘟疫", glyph: .fire, destructive: true) { brush("降瘟疫") { p in await model.provinceDisaster(p, kind: "plague") } }
+                    editorToolButton("降饥荒", glyph: .fire, destructive: true) { brush("降饥荒") { p in await model.provinceDisaster(p, kind: "famine") } }
+                    editorToolButton("平息灾情", glyph: .peace) { brush("平息灾情") { p in await model.provinceDisaster(p, kind: nil) } }
+                }
+            }
+            Text("选好笔刷后，一指点按或划过州郡即可落笔，两指移动地图，点顶部「完成」结束。")
+                .font(Theme.label).foregroundStyle(Theme.ink2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, Theme.Layout.pageInset)
         }
     }
     private func scale(_ p: Int, _ k: Double) async -> String? {

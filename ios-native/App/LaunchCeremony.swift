@@ -34,8 +34,8 @@ struct LaunchCeremony {
 
         var duration: Double {
             switch self {
-            case .newWorld: return 6.8
-            case .savedWorld: return 3.2
+            case .newWorld: return 4.4
+            case .savedWorld: return 2.6
             }
         }
     }

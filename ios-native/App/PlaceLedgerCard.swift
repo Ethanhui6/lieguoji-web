@@ -85,7 +85,8 @@ import LieguojiCore
             Button("定位此地",action:locate).buttonStyle(.giltSubtle).disabled(visiting)
         }.frame(minHeight:44)
         if pending {
-            ProgressView("翻阅本地纪事")
+            InkBusy(text: "正在翻阅本地纪事…")
+                .padding(.vertical, 8)
         } else if failed {
             Text("暂时无法读取本局纪事。").font(Theme.body)
         } else if entries.isEmpty {

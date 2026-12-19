@@ -938,7 +938,8 @@ extension MapRenderer {
                 let fitScale = MapCamera.scaleBounds(map: (Double(map.width), Double(map.height)), viewport: (vpW, vpH)).lowerBound
                 let weight = camera.portraitFrameWeight(viewport: size, mapWidth: Double(map.width), fitScale: fitScale)
                 if weight > 0 {
-                    let metrics = hud.portraitMetrics(in: size)
+                    // 使用按屏宽稳定的常规安全留白，避免微操条/天气条/提示横幅弹出时卷轴底纸上下跳动。
+                    let metrics = PortraitFramePolicy.chromeMetrics(width: size.width, height: size.height, wars: 0, dateChars: 10)
                     let restrained = PortraitFramePolicy.restrainedBands(rawBands: bands, mapWidth: u.mapWidth,
                         mapHeight: u.mapHeight, scale: u.scale, viewport: size,
                         topClearance: Float(metrics.topClearance), bottomClearance: Float(metrics.bottomClearance))

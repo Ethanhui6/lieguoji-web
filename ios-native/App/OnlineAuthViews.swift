@@ -114,12 +114,7 @@ struct TitlePlaqueRow: View {
         .padding(.horizontal, compact ? 6 : 10)
         .padding(.vertical, 2)
         .frame(maxWidth: 520)
-        .background {
-            let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous)
-            shape.fill(GiltTokens.Palette.bar.opacity(0.94))
-                .overlay(shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: GiltTokens.Space.hairline))
-                .allowsHitTesting(false)
-        }
+        .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.note, style: .continuous))
     }
 
     private var heading: some View {

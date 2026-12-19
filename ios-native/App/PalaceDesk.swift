@@ -284,8 +284,8 @@ struct PalaceRecoveryLine: View {
     var body: some View {
         HStack(alignment: .center, spacing: 11) {
             if recovery.busy {
-                ProgressView()
-                    .frame(width: 20, height: 20)
+                InkBusy()
+                    .frame(width: 24)
             } else {
                 PhosphorIcon(glyph: .archive, size: 17, weight: .light)
                     .foregroundStyle(Theme.tealInk)

@@ -89,13 +89,14 @@ struct MapLensTools: View {
                 .buttonStyle(.giltSubtle)
                 .accessibilityLabel("地图朝北，保留倍率")
                 if lens.palace && controller.display.cityIcons {
+                    Divider2().padding(.horizontal, 8)
                     let night = controller.display.palaceNight ?? false
                     Button {
                         controller.display.palaceNight = !night
                     } label: {
                         VStack(spacing: 2) {
                             Text(night ? "日景" : "夜景").font(Theme.caption)
-                            Text("预览").font(Theme.caption).foregroundStyle(Theme.gold)
+                            Text("预览").font(Theme.caption).foregroundStyle(Theme.goldDeep)
                         }
                         .frame(minWidth: 44, minHeight: 48)
                         .contentShape(Rectangle())
@@ -109,7 +110,7 @@ struct MapLensTools: View {
             }
             .onDisappear { controller.onLensFrame?(nil) }
             .foregroundStyle(Theme.ink)
-            .background(Theme.cloudGlass, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
+            .glass(RoundedRectangle(cornerRadius: GiltTokens.Radius.hud, style: .continuous))
             .offset(lens.offset)
         }
     }

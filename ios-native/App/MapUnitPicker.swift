@@ -78,54 +78,73 @@ struct MapUnitPicker: View {
 
     var body: some View {
         let reading = currentReading
+        let unitCount = reading?.summary.indices.count ?? 0
         VStack(alignment: .leading, spacing: 0) {
-            HStack {
-                Text(group.harbour == nil ? "此处军旅" : "港口与军旅").font(Theme.serif(22)).foregroundStyle(Theme.ink)
-                Text("\(reading?.summary.indices.count ?? 0) 支").font(Theme.body).foregroundStyle(Theme.ink2)
-                Spacer()
-                Button("收起") { dismiss() }.font(Theme.body).foregroundStyle(Theme.tealInk)
-                    .frame(minWidth: 44, minHeight: 44).buttonStyle(.giltSubtle)
-            }
-            .padding(.horizontal, 18)
-            .padding(.top, 14)
-            Text(unavailable ? "该部队已离开，请另选一支。" : "按与落指处的距离排列，点选仅查看，不发军令。")
-                .font(Theme.caption).foregroundStyle(Theme.ink2)
-                .padding(.horizontal, 18).padding(.bottom, 12)
-            Divider2()
+            GiltNavBar(
+                title: group.harbour == nil ? "此处军旅" : "港口与军旅",
+                subtitle: unavailable
+                    ? "该部队已离开，请另选一支"
+                    : "共 \(unitCount) 支 · 按距离排列，点选仅查看不发军令",
+                trailingText: "收起",
+                onTrailing: { dismiss() }
+            )
             ScrollView {
-                LazyVStack(spacing: 0) {
+                LazyVStack(alignment: .leading, spacing: 14) {
                     if let harbour = group.harbour, group.world == model.worldID, let map = model.map,
                        map.meta.provinces.indices.contains(harbour.province) {
-                        Button {
-                            chooseHarbour(harbour)
-                            dismiss()
-                        } label: {
-                            HStack(spacing: 12) {
-                                InkIcon(glyph: .anchor, size: 20, weight: 1.8)
-                                    .foregroundStyle(Theme.tealInk).frame(width: 38)
-                                Text(map.meta.provinces[harbour.province].name + "港")
-                                    .font(Theme.section).foregroundStyle(Theme.ink)
-                                Spacer(minLength: 0)
-                                Text("查看港务").font(Theme.body).foregroundStyle(Theme.tealInk)
+                        SectionLabel("港口")
+                        Group2 {
+                            Button {
+                                chooseHarbour(harbour)
+                                dismiss()
+                            } label: {
+                                HStack(spacing: 12) {
+                                    InkIcon(glyph: .anchor, size: 20, weight: 1.8)
+                                        .foregroundStyle(Theme.tealInk)
+                                        .frame(width: 38, height: 38)
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(map.meta.provinces[harbour.province].name + "港")
+                                            .font(Theme.serif(16.5))
+                                            .foregroundStyle(Theme.ink)
+                                        Text("查看港务与泊船")
+                                            .font(Theme.caption)
+                                            .foregroundStyle(Theme.ink2)
+                                    }
+                                    Spacer(minLength: 8)
+                                    PhosphorIcon(glyph: .chevronRight, size: 14, weight: .light)
+                                        .foregroundStyle(Theme.ink2.opacity(0.72))
+                                }
+                                .padding(.horizontal, 14)
+                                .padding(.vertical, 11)
+                                .frame(minHeight: 54)
+                                .contentShape(Rectangle())
                             }
-                            .frame(minHeight: 52).contentShape(Rectangle())
+                            .buttonStyle(.giltRow)
                         }
-                        .buttonStyle(.giltRow)
-                        Divider2()
+                        .padding(.horizontal, Theme.Layout.pageInset)
                     }
                     if let reading, reading.summary.showsTotals {
-                        totals(reading)
-                        Divider2()
+                        SectionLabel("各方兵力")
+                        Group2 {
+                            totals(reading)
+                                .padding(.horizontal, 14)
+                        }
+                        .padding(.horizontal, Theme.Layout.pageInset)
                     }
-                    ForEach(group.members) { member in
-                        row(member, reading: reading)
-                        Divider2()
+                    SectionLabel("就近部队")
+                    Group2 {
+                        ForEach(Array(group.members.enumerated()), id: \.element.id) { idx, member in
+                            if idx > 0 { Divider2() }
+                            row(member, reading: reading)
+                        }
                     }
+                    .padding(.horizontal, Theme.Layout.pageInset)
                 }
-                .padding(.horizontal, 18)
+                .padding(.top, 10)
+                .padding(.bottom, 28)
             }
+            .scrollIndicators(.hidden)
         }
-        .background(Theme.paper)
     }
 
     /// 国别摘要和原列表一起纵向滚动，国家多时横向查看，港口入口始终排在最前。
@@ -169,6 +188,7 @@ struct MapUnitPicker: View {
             } else {
                 Text("已离开编制").font(Theme.body).foregroundStyle(Theme.ink2)
                     .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
+                    .padding(.horizontal, 14)
             }
         }
     }
@@ -183,13 +203,16 @@ struct MapUnitPicker: View {
             HStack(spacing: 12) {
                 UnitMark(unit: unit, color: tint).frame(width: 38, height: 38)
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("\(label) · \(name)").font(Theme.serif(17)).foregroundStyle(Theme.ink)
+                    Text("\(label) · \(name)").font(Theme.serif(16.5)).foregroundStyle(Theme.ink)
                     Text(info).font(Theme.caption).foregroundStyle(Theme.ink2)
                 }
                 .multilineTextAlignment(.leading)
                 .fixedSize(horizontal: false, vertical: true)
-                Spacer(minLength: 0)
+                Spacer(minLength: 8)
+                PhosphorIcon(glyph: .chevronRight, size: 13, weight: .light)
+                    .foregroundStyle(Theme.ink2.opacity(0.72))
             }
+            .padding(.horizontal, 14)
             .padding(.vertical, 12)
             .contentShape(Rectangle())
         }

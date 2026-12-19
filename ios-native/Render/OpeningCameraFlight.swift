@@ -7,7 +7,7 @@ struct OpeningFrameClock {
     private let requested: Double
     private let serial: Int
     private var firstDraw: Double?
-    private static let limit = 0.45
+    private static let limit = 0.25
 
     init(requested: Double, serial: Int, moving: Bool) {
         self.requested = requested
@@ -32,10 +32,10 @@ struct OpeningCameraFlight {
     let target: MapCamera
     private let overview: MapCamera
     private let approach: MapCamera
-    // At 6.8 s this reserves just over a second at rest for the first
-    // country names. The reveal clock also controls colour and borders.
-    static let settled: Float = 0.85
-    static let departure: Float = 0.12
+    // 短暂定场后一气呵成推近并回拉落位，消除中途停顿；末尾留约半秒让国名清晰显影。
+    static let settled: Float = 0.88
+    static let departure: Float = 0.06
+    static let peak: Float = 0.58
 
     /// The tour pins stages for screenshots. Invert the live clock to record
     /// the intended time separately from the host's screenshot delay.
@@ -101,8 +101,8 @@ struct OpeningCameraFlight {
             let t = min(1, max(0, Double(stage - a) / Double(b - a)))
             return t * t * (3 - 2 * t)
         }
-        if stage < 0.56 {
-            let progress = ease(Self.departure, 0.56)
+        if stage < Self.peak {
+            let progress = ease(Self.departure, Self.peak)
             var frame = MapCamera.interpolate(overview, approach, progress)
             // A distant capital otherwise crosses the screen fastest at the
             // highest zoom. Cover more distance while the chart is still wide.
@@ -115,6 +115,6 @@ struct OpeningCameraFlight {
             }
             return frame
         }
-        return MapCamera.interpolate(approach, target, ease(0.585, Self.settled))
+        return MapCamera.interpolate(approach, target, ease(Self.peak, Self.settled))
     }
 }

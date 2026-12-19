@@ -1647,10 +1647,10 @@ private struct GamePortraitSheetHost: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .clipped()
+            // 仅对内部路由页切换做平滑过渡，绝不连带动画化顶部安全区留白导致整页跳动。
+            .animation(reduceMotion ? .easeOut(duration: 0.1) : GiltMotion.pagePush, value: active.id)
         }
         .background { DrawerArrivalObserver(arrival: arrival) }
-        // 旧页的退出回调只能注销自己，不能在换页时清掉新页已注册的返回动作。
-        .animation(reduceMotion ? .easeOut(duration: 0.1) : GiltMotion.pagePush, value: active.id)
         .modifier(PanelBackDrag(page: active.id, subpage: subpage?.gestureID ?? "",
                                 enabled: hasBack || subpage?.isActive == true) {
             if let pop = subBack { pop() } else if hasBack { actions.back() }
@@ -2135,8 +2135,10 @@ private struct GameSelectionModifier: ViewModifier {
                 MapUnitPicker(model: model, controller: controller, group: group) { anchor in
                     pendingHarbour = (group.world, anchor)
                 }
-                    .presentationDetents([.medium, .large])
-                    .presentationDragIndicator(.visible)
+                .presentationDetents([.medium, .fraction(0.89)])
+                .presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationBackground { MemorialPaper() }
+                .presentationDragIndicator(.hidden)
             }
             .onChange(of: model.worldID) { _, _ in pendingHarbour = nil; controller.nearbyUnits = nil }
             .onChange(of: controller.groupArmies) { _, _ in model.requestSelectionRefresh() }

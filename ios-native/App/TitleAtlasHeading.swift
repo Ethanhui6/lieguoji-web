@@ -47,59 +47,117 @@ struct TitleAtlasHeading: View {
     private var dateLineLimit: Int? { dynamicTypeSize.isAccessibilitySize ? nil : 2 }
 
     var body: some View {
-        HStack(spacing: isCompact ? 10 : 14) {
-            if let miniature, !dynamicTypeSize.isAccessibilitySize {
-                VStack(spacing: isCompact ? 2 : 3) {
-                    Image(decorative: miniature, scale: 1)
-                        .resizable().scaledToFit()
-                        .frame(width: isCompact ? 66 : 86)
-                        .overlay(Rectangle().stroke(Theme.hairline, lineWidth: 1))
-                    Text("地形缩览")
-                        .font(Theme.caption)
-                        .foregroundStyle(Theme.ink2)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("存档地形缩览")
-                .accessibilityAddTraits(.isImage)
-            }
+        Group {
             if useHorizontalLandscape {
                 landscapeBody
             } else {
                 stackedBody
             }
         }
-        .frame(maxWidth: cleanTitle == nil && cleanDate == nil ? nil : .infinity)
-        .padding(.horizontal, isCompact ? 14 : 18)
-        .padding(.vertical, isLandscape ? 7 : (compact ? 9 : 13))
-        .background(GiltTokens.Palette.canvas)
-        .overlay(alignment: .top) { wenWuRule(outerOnTop: true) }
-        .overlay(alignment: .bottom) { wenWuRule(outerOnTop: false) }
+        .frame(maxWidth: .infinity)
+        .padding(.horizontal, isCompact ? 6 : 8)
+        .padding(.vertical, isLandscape ? 4 : (compact ? 6 : 8))
+        .background {
+            // 柔雾衬底随三主题自适应，让背景实时山河自然透出且大字始终清晰可读。
+            RadialGradient(
+                colors: [GiltTokens.Palette.canvas.opacity(0.78), GiltTokens.Palette.canvas.opacity(0)],
+                center: .center,
+                startRadius: 20,
+                endRadius: 230
+            )
+            .frame(width: 460, height: 340)
+            .allowsHitTesting(false)
+        }
     }
 
     private var stackedBody: some View {
-        VStack(spacing: isCompact ? 4 : 6) {
-            mastheadTitle(centered: true)
-            if hasSubtitle {
-                stackedSubtitleContent
+        VStack(spacing: isCompact ? 7 : 10) {
+            HStack(spacing: isCompact ? 8 : 12) {
+                ornamentRule
+                mastheadTitle(centered: true)
+                ornamentRule.rotationEffect(.degrees(180))
+            }
+            if cleanTitle != nil || cleanDate != nil {
+                saveBadgeCard
+            } else if let mottoText = cleanMotto {
+                subtitleText(mottoText, size: isCompact ? 15 : 17, color: Theme.ink2, alignment: .center, maxLines: titleLineLimit)
             }
         }
     }
 
-    private var landscapeBody: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(alignment: .center, spacing: 10) {
-                mastheadTitle(centered: false)
-                landscapeDivider(height: 20)
-                landscapeInlineSubtitle
+    private var saveBadgeCard: some View {
+        let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.card, style: .continuous)
+        return HStack(spacing: isCompact ? 10 : 12) {
+            if let miniature, !dynamicTypeSize.isAccessibilitySize {
+                let thumbShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                Image(decorative: miniature, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: isCompact ? 56 : 72, height: isCompact ? 34 : 44)
+                    .clipShape(thumbShape)
+                    .overlay(thumbShape.strokeBorder(Theme.goldRim.opacity(0.7), lineWidth: 0.85))
+                    .accessibilityHidden(true)
             }
-            HStack(alignment: .center, spacing: 10) {
-                mastheadTitle(centered: false)
-                landscapeDivider(height: 26)
-                landscapeWrappedSubtitle
+            VStack(alignment: miniature != nil && !dynamicTypeSize.isAccessibilitySize ? .leading : .center, spacing: 2) {
+                if let title = cleanTitle {
+                    subtitleText(title, size: subtitleSize, color: Theme.ink,
+                                 alignment: miniature != nil && !dynamicTypeSize.isAccessibilitySize ? .leading : .center,
+                                 maxLines: titleLineLimit)
+                }
+                if let date = cleanDate {
+                    dateText(date, alignment: miniature != nil && !dynamicTypeSize.isAccessibilitySize ? .leading : .center)
+                }
+            }
+            if miniature != nil && !dynamicTypeSize.isAccessibilitySize {
+                Spacer(minLength: 0)
             }
         }
+        .padding(.horizontal, 12)
+        .padding(.vertical, isCompact ? 7 : 9)
+        .frame(maxWidth: .infinity)
+        .glass(shape)
+        .accessibilityElement(children: .combine)
+    }
+
+    private var landscapeBody: some View {
+        HStack(spacing: 12) {
+            if let miniature, !dynamicTypeSize.isAccessibilitySize {
+                let thumbShape = RoundedRectangle(cornerRadius: GiltTokens.Radius.chip, style: .continuous)
+                Image(decorative: miniature, scale: 1)
+                    .resizable()
+                    .scaledToFill()
+                    .frame(width: 56, height: 34)
+                    .clipShape(thumbShape)
+                    .overlay(thumbShape.strokeBorder(Theme.goldRim.opacity(0.7), lineWidth: 0.85))
+                    .accessibilityHidden(true)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .center, spacing: 10) {
+                    mastheadTitle(centered: false)
+                    landscapeDivider(height: 20)
+                    landscapeInlineSubtitle
+                }
+                HStack(alignment: .center, spacing: 10) {
+                    mastheadTitle(centered: false)
+                    landscapeDivider(height: 26)
+                    landscapeWrappedSubtitle
+                }
+            }
+        }
+    }
+
+    private var ornamentRule: some View {
+        HStack(spacing: 5) {
+            Rectangle()
+                .fill(LinearGradient(colors: [Theme.gold.opacity(0), Theme.goldDeep.opacity(0.85)],
+                                     startPoint: .leading, endPoint: .trailing))
+                .frame(height: 1)
+            Rectangle()
+                .fill(Theme.goldDeep)
+                .frame(width: 4.5, height: 4.5)
+                .rotationEffect(.degrees(45))
+        }
+        .accessibilityHidden(true)
     }
 
     private func mastheadTitle(centered: Bool) -> some View {
@@ -121,35 +179,6 @@ struct TitleAtlasHeading: View {
             .fill(Theme.hairline)
             .frame(width: 1, height: height)
             .accessibilityHidden(true)
-    }
-
-    private func wenWuRule(outerOnTop: Bool) -> some View {
-        VStack(spacing: 2) {
-            Rectangle().fill(outerOnTop ? Theme.goldDeep : Theme.hairline).frame(height: outerOnTop ? 1.5 : 0.75)
-            Rectangle().fill(outerOnTop ? Theme.hairline : Theme.goldDeep).frame(height: outerOnTop ? 0.75 : 1.5)
-        }
-        .allowsHitTesting(false)
-        .accessibilityHidden(true)
-    }
-
-    @ViewBuilder
-    private var stackedSubtitleContent: some View {
-        if let title = cleanTitle, let date = cleanDate {
-            if dynamicTypeSize.isAccessibilitySize {
-                stackedSavePair(title: title, date: date, alignment: .center)
-            } else {
-                ViewThatFits(in: .horizontal) {
-                    inlineSavePair(title: title, date: date)
-                    stackedSavePair(title: title, date: date, alignment: .center)
-                }
-            }
-        } else if let title = cleanTitle {
-            subtitleText(title, size: subtitleSize, color: Theme.ink, alignment: .center, maxLines: titleLineLimit)
-        } else if let date = cleanDate {
-            dateText(date, alignment: .center)
-        } else if let mottoText = cleanMotto {
-            subtitleText(mottoText, size: subtitleSize, color: Theme.ink2, alignment: .center, maxLines: titleLineLimit)
-        }
     }
 
     @ViewBuilder

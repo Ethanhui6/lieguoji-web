@@ -62,7 +62,8 @@ def source(root, march_only=False):
                                     symbol(TESTS, "func testMarchRecovery()"),
                                     symbol(TESTS, "func testLateMarchContact()"),
                                     symbol(TESTS, "func testMultiScreenMarch()"),
-                                    "testMarchClock()\ntestMarchCadence()\ntestRouteHandoff()\ntestMarchRecovery()\ntestLateMarchContact()\ntestMultiScreenMarch()"])
+                                    symbol(TESTS, "func testInterruptedMarch()"),
+                                    "testMarchClock()\ntestMarchCadence()\ntestRouteHandoff()\ntestMarchRecovery()\ntestLateMarchContact()\ntestMultiScreenMarch()\ntestInterruptedMarch()"])
 
     # 根视图必须在联网响应之前独立发起底图加载，标题页仍负责从其它抽屉恢复检查。
     root_view = read("App/LieguojiApp.swift")
@@ -1146,6 +1147,116 @@ func testMultiScreenMarch() {
     print("PASS 171 march gaps, nine contact frames, mid-approach reroute, corners, cadence changes and stalls")
 }
 testMultiScreenMarch()
+func testInterruptedMarch() {
+    typealias Road = PathMotionState
+    typealias P = SIMD2<Float>
+    let end = P(200, 0)
+    precondition(!Road.needsApproach(from: nil, to: end, scale: 34))
+    precondition(!Road.needsApproach(from: .zero, to: P(10,0), scale: 34))
+    precondition(Road.needsApproach(from: .zero, to: end, scale: 34))
+    let origin = Road(hash: 1, start: .zero, waypoints: [P(500, 0)],
+                      speedPerSimDay: 1, anchor: .zero, now: 0)!
+    for hz in [15, 24, 30, 60, 120] {
+        let dt = 1 / Double(hz)
+        for gap: Float in [40, 200] {
+            let target = P(gap, 0)
+            var path = origin
+            path.confirmAnchor(target, distance: gap, at: 0)
+            var restarted = path
+            var priorStride: Float = 0, peak: Float = 0, worstJoin: Float = 0
+            var stopTime = 0.0, samples = 0
+            // Include contact before the first drawable, every frame of the
+            // approach, the braking phase and the last fraction of a point.
+            for i in 0...hz*5 {
+                let now = Double(i) * dt
+                let visible = path.sample(atDist: path.localDist).pos
+                let repeated = restarted.sample(atDist: restarted.localDist).pos
+                precondition(abs(repeated.x - visible.x) < 0.002 && repeated.y == 0)
+                if !path.needsConfirmedStep { break }
+                guard var tail = Road.Arrival(path: path, visible: visible, target: target,
+                                               scale: 34, now: now, manualStep: false) else {
+                    precondition(gap - visible.x <= 0.001)
+                    break
+                }
+                precondition(tail.position == visible)
+                stopTime = max(stopTime, tail.duration)
+                var last = priorStride
+                for j in 1...3*hz {
+                    let before = tail.position
+                    tail.advance(to: now + Double(j) * dt, playing: true)
+                    let point = tail.position
+                    let stride = (point.x - before.x) * 34
+                    precondition(stride >= 0 && point.y == 0 && point.x <= gap + 0.0001)
+                    if j == 1 { worstJoin = max(worstJoin, abs(stride - last)) }
+                    precondition(abs(stride - last) <= 740 / Float(hz))
+                    peak = max(peak, stride)
+                    last = stride
+                    if tail.done { break }
+                }
+                precondition(tail.done && tail.position == target)
+                samples += 1
+                // A rolling window may arrive on every single frame. It
+                // must not take ownership of the frame clock or reset pace.
+                let next = Double(i + 1) * dt
+                restarted = Road.joined(hash: UInt32(i+2), visible: repeated, anchor: target,
+                    waypoints: [P(500, Float(i % 2))], speed: 1, now: next,
+                    overland: true, previous: restarted)!
+                precondition(restarted.lastServerTime == 0)
+                restarted.advance(to: next, simDaysPerSec: 2, scale: 34)
+                path.advance(to: next, simDaysPerSec: 2, scale: 34)
+                priorStride = 34 * (path.localDist - visible.x)
+            }
+            precondition(samples >= hz && Double(samples) * dt <= (gap == 200 ? 4.3 : 2.7))
+            precondition(worstJoin * Float(hz) < 365)
+            precondition(peak * Float(hz) < (gap == 200 ? 2721 : 1380))
+            precondition(stopTime <= (gap == 200 ? 2.75 : 1.35))
+            print("PASS full contact sweep", hz, gap, samples, "peak", peak, "join", worstJoin, "stop", stopTime)
+        }
+
+        // A new target while the battle is forming must not replace the
+        // remaining turns with a chord. Pausing must preserve this same arc.
+        let turns = [P(50,0), P(50,50), P(100,50), P(100,100)]
+        var road = Road(hash: 2, start: .zero, waypoints: turns,
+                        speedPerSimDay: 1, anchor: .zero, now: 0)!
+        road.acknowledge(200)
+        var approach = Road.Arrival(path: road, visible: .zero, target: turns.last!,
+                                    scale: 34, now: 0, manualStep: false)!
+        var straight = Road.Arrival(path: nil, visible: .zero, target: end,
+                                    scale: 34, now: 0, manualStep: false)!
+        var t = 0.0
+        for i in 1...hz*4 {
+            let before = approach.position, from = straight.position
+            if i == hz / 2 {
+                t += 60
+                approach.advance(to: t, playing: false)
+                straight.advance(to: t, playing: false)
+                precondition(approach.position == before && straight.position == from)
+            }
+            t += dt
+            if i <= hz {
+                let change = Float(i % 2)
+                let resume = approach.remainingRoute!
+                let next = Road.Arrival(path: nil, visible: before, target: P(100,99+change),
+                                        scale: 34, now: t, manualStep: false, previous: approach)!
+                precondition(next.position == before && resume.sample(atDist: resume.localDist).pos == before)
+                approach = next
+                straight = Road.Arrival(path: nil, visible: from, target: P(199+change,0),
+                                        scale: 34, now: t, manualStep: false, previous: straight)!
+            }
+            approach.advance(to: t, playing: true)
+            straight.advance(to: t, playing: true)
+            let p = approach.position, q = straight.position
+            precondition(road.project(point: p).perpErr < 0.001 && p.x >= before.x && p.y >= before.y)
+            precondition(q.x >= from.x && q.y == 0)
+            if i == hz { precondition(p.x + p.y > 30 && q.x > 30) }
+        }
+        precondition(approach.done && approach.position == approach.target)
+        precondition(straight.done && straight.position == straight.target)
+    }
+    print("PASS same-frame route updates, moving contact, pause, unpathed correction and exact turns")
+}
+testInterruptedMarch()
+
 func testArrivalAndOffscreenContact() {
     typealias Unit = BattleFronts.Unit
     let units = [Unit(id: "A", nation: 0, point: SIMD2(5, 5)),

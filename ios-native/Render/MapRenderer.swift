@@ -2419,6 +2419,27 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         speedPerSimDay: 1, anchor: target, now: now)
         }
 
+        // A route can be republished more often than its next rendered frame.
+        // Preserve that frame's starting clock and pace only on the shared road.
+        // A reversal must start at the junction without inheriting forward speed.
+        private mutating func continueMarch(from old: Self, visible: SIMD2<Float>) {
+            guard old.lastUpdateTime <= lastUpdateTime else { return }
+            let prev = old.sample(atDist: old.localDist)
+            let delta = prev.pos - visible
+            guard delta.x * delta.x + delta.y * delta.y < 0.0004 else { return }
+            let next = sample(atDist: localDist)
+            guard prev.tangent.x * next.tangent.x + prev.tangent.y * next.tangent.y > 0.995 else { return }
+            lastUpdateTime = old.lastUpdateTime
+            displayedSpeed = old.displayedSpeed
+            if needsConfirmedStep && old.needsConfirmedStep {
+                catchUpVelocity = old.catchUpVelocity
+                limitedStride = old.limitedStride
+                recoverySpeed = old.recoverySpeed
+                recoveryBlend = old.recoveryBlend
+            }
+            if lastAnchor == old.lastAnchor { lastServerTime = old.lastServerTime }
+        }
+
         /// The engine can send a fresh window of turns while the flag is
         /// still behind. Keep bends between its visible and confirmed points.
         static func joined(hash: UInt32, visible: SIMD2<Float>, anchor: SIMD2<Float>, waypoints: [SIMD2<Float>],
@@ -2447,6 +2468,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         // A refreshed route window can change its hash while
                         // the actual order is still at the same gate.
                         if !fresh { ahead.lastServerTime = old.lastServerTime }
+                        ahead.continueMarch(from: old, visible: visible)
                         return ahead
                     }
                     // A slightly off-line fix behind the flag is harmless
@@ -2460,6 +2482,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         shared.localDist = from.dist - old.cumDist[leg]
                         shared.acknowledge(to.dist - old.cumDist[leg])
                         if !fresh { shared.lastServerTime = old.lastServerTime }
+                        shared.continueMarch(from: old, visible: visible)
                         return shared
                     }
                 }
@@ -2490,7 +2513,17 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 }
                 next.acknowledge(next.cumDist[leg])
             }
+            if overland, let previous { next.continueMarch(from: previous, visible: visible) }
             return next
+        }
+
+        // A land snapshot may drop the whole route before announcing a
+        // halt. A viewport-sized correction cannot fit in the jitter ring.
+        static func needsApproach(from origin: SIMD2<Float>?, to target: SIMD2<Float>, scale: Double) -> Bool {
+            guard let origin, scale.isFinite, scale > 0 else { return false }
+            let offset = target - origin
+            let span = Float(510 * 0.85 / scale)
+            return offset.x * offset.x + offset.y * offset.y > span * span
         }
 
         /// 保留原弧长和转折点，不把途中的折线抽成四个点后再切一条跨海的弦。
@@ -2503,14 +2536,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
             let manualStep: Bool
             private let carriesPace: Bool
             private var entrySpeed: Float = 0
+            private var brakingOnly = false
+            private var currentSpeed: Float = 0
+            private var travelled: Float = 0
             private var cruiseSpeed: Float = 0
             private var entryRamp = PathMotionState.rampSeconds
             private(set) var elapsed: Double = 0
             var lastFrame: Double
 
             init?(path: PathMotionState?, visible: SIMD2<Float>, target: SIMD2<Float>,
-                  scale: Double, now: Double, manualStep: Bool) {
+                  scale: Double, now: Double, manualStep: Bool, previous: Self? = nil) {
                 guard visible != target else { return nil }
+                let path = path ?? previous?.remainingRoute
                 var end = visible
                 var along: Float = 0
                 if let path {
@@ -2540,6 +2577,32 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if !manualStep, along > 0, let path, path.limitedStride > 0, path.needsConfirmedStep {
                     let pace = max(path.displayedSpeed, Float(510 / max(0.20, scale)))
                     stop = max(stop, min(1.35, Double(distance) / Double(pace) * 8 / 7))
+                }
+                var incoming = path?.displayedSpeed ?? 0
+                if path == nil, let previous {
+                    let old = previous.target - visible, next = target - visible
+                    if old.x * next.x + old.y * next.y > 0 { incoming = previous.currentSpeed }
+                }
+                self.currentSpeed = incoming
+                // Contact can arrive in the same snapshot as a large correction,
+                // before advance() had a chance to establish its recovery speed.
+                // At close zoom do not compress several viewports into the normal
+                // stop. Keep the regular timing at map scale and on manual moves.
+                if !manualStep, along >= 0, stop == regular, (path?.recoverySpeed ?? 0) == 0 {
+                    // At the 12x city view allow one second. At the 34x
+                    // model view use the full contact window.
+                    let closeLimit = min(PathMotionState.contactSeconds, scale / 12)
+                    // Keep at most twice the ordinary 510 pt/s correction
+                    // as the desired mean before enforcing the time budget.
+                    let transit = Double(distance) * scale / 1020
+                    stop = max(regular, min(closeLimit, transit))
+                    if stop > regular {
+                        let ramp = PathMotionState.rampSeconds
+                        let span = Float(stop) - ramp
+                        let start = min(incoming, distance / span)
+                        self.entrySpeed = start
+                        self.cruiseSpeed = (distance - 0.5 * ramp * start) / span
+                    }
                 }
                 self.carriesPace = stop > regular
                 if !manualStep, along > 0, let path, path.recoverySpeed > 0, path.needsConfirmedStep,
@@ -2572,18 +2635,28 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         self.cruiseSpeed = (distance - 0.5 * entryRamp * start) / span
                     }
                 }
+                // Close contact after a catch-up may leave less road than a
+                // full acceleration/braking pair. Brake from the actual stride
+                // instead of abruptly switching back to a fresh ease-in curve.
+                if !manualStep, along > 0, incoming > 0, path?.needsConfirmedStep == true,
+                   cruiseSpeed == 0, Double(2 * distance / incoming) < regular {
+                    stop = Double(2 * distance / incoming)
+                    brakingOnly = true
+                }
                 self.duration = stop
-                self.lastFrame = now
+                self.lastFrame = previous?.lastFrame ?? now
                 self.manualStep = manualStep
             }
 
             var done: Bool { elapsed >= duration }
-            var position: SIMD2<Float> {
-                if done { return target }
-                if elapsed <= 0 { return origin }
+            private var distanceAtElapsedTime: Float {
+                if done { return length }
+                if elapsed <= 0 { return 0 }
                 let t = Float(elapsed / duration)
                 let d: Float
-                if cruiseSpeed > 0 {
+                if brakingOnly {
+                    d = length * t * (2 - t)
+                } else if cruiseSpeed > 0 {
                     let ramp = PathMotionState.rampSeconds
                     let time = Float(elapsed), left = Float(duration - elapsed)
                     if time < entryRamp {
@@ -2600,6 +2673,26 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 } else {
                     d = length * (t + t * t * (1 - t))
                 }
+                return min(length, max(0, d))
+            }
+
+            // A changed battle target or a new march can interrupt the stop
+            // before it reaches the next bend. Resume on that exact arc.
+            var remainingRoute: PathMotionState? {
+                guard var road = path, arc > 0 else { return nil }
+                let d = travelled
+                guard d <= arc else { return nil }
+                if direction > 0 { road.acknowledge(road.localDist + arc) }
+                road.localDist += direction * d
+                road.lastUpdateTime = lastFrame
+                road.displayedSpeed = direction > 0 ? currentSpeed : 0
+                return road
+            }
+
+            var position: SIMD2<Float> {
+                if done { return target }
+                if elapsed <= 0 { return origin }
+                let d = travelled
                 if let path, d < arc {
                     return path.sample(atDist: path.localDist + direction * d).pos
                 }
@@ -2613,7 +2706,10 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 guard dt > 0 else { return 0 }
                 lastFrame = now
                 guard playing || manualStep else { return 0 }
+                let prior = travelled
                 elapsed = min(duration, elapsed + dt)
+                travelled = max(prior, distanceAtElapsedTime)
+                currentSpeed = (travelled - prior) / Float(max(0.001, dt))
                 return dt
             }
         }
@@ -2672,7 +2768,11 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     recoverySpeed = max(recoverySpeed, gap / Self.correctionSeconds)
                     let accel = recoverySpeed / Self.rampSeconds
                     let accelerating = displayedSpeed + accel * Float(dt)
-                    let braking = (2 * accel * gap).squareRoot()
+                    // Reserve enough road to brake *after* this step. A
+                    // continuous stopping distance alone spends a full extra
+                    // stride on 15 Hz frames, then slams on the brakes.
+                    let step = accel * Float(dt)
+                    let braking = (step * step + 2 * accel * gap).squareRoot() - step
                     let pace = max(nominal, min(recoverySpeed, accelerating, braking))
                     ceiling += recoveryBlend * (pace - ceiling)
                 }
@@ -3537,7 +3637,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                         let points = landed.map { [$0.land, target] + s.pathPoints } ?? s.pathPoints
                         if let pm = PathMotionState.joined(hash: s.pathHash, visible: startPt, anchor: target,
                                                            waypoints: points, speed: clampedSpeed, now: now,
-                                                           overland: overland, previous: pathMotions[s.key]) {
+                                                           overland: overland,
+                                                           previous: pathMotions[s.key] ?? arriving[s.key]?.remainingRoute) {
                             nextPaths[s.key] = pm
                         }
                     }
@@ -3558,7 +3659,9 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if canBloom && s.fighting && (contact || awaitingContact.contains(s.key)) && contacts.count < 96 {
                     contacts.insert(s.key)
                 }
-                if nextPaths[s.key] == nil && (landed != nil || contact || justReformed || pathMotions[s.key] != nil || arriving[s.key] != nil) {
+                if nextPaths[s.key] == nil && (landed != nil || contact || justReformed || pathMotions[s.key] != nil ||
+                    arriving[s.key] != nil || (overland && s.army >= 0 && simDaysPerSecond > 0.001 &&
+                        PathMotionState.needsApproach(from: trajectories[s.key]?.last?.pos, to: target, scale: camera.scale))) {
                     let oldPath = landed.flatMap { PathMotionState.landing($0, target: target, now: now) } ?? pathMotions[s.key]
                     let previousTail = arriving[s.key]
                     // 从已提交给 GPU 的最后里程接续，不因新一帧到达就先跳过尚未画出的那一步。
@@ -3572,7 +3675,8 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                     } else {
                         nextArrivals[s.key] = PathMotionState.Arrival(path: oldPath, visible: visible, target: target,
                                                                       scale: camera.scale, now: now,
-                                                                      manualStep: simDaysPerSecond <= 0.001)
+                                                                      manualStep: simDaysPerSecond <= 0.001,
+                                                                      previous: previousTail)
                     }
                     nextTraj[s.key] = [TrajectorySample(t: now, pos: target)]
                     from[s.key] = visible; to[s.key] = target

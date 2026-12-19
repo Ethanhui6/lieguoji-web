@@ -1670,8 +1670,9 @@ enum ShotTour {
         }
         let frozenKey = model.panelSnapshotKey(tab: "tour")
         let before = await model.native.save()
-        if let before, !supplement {
-            try? before.write(to: dir.appendingPathComponent("ci-panel-world.lgj"), options: .atomic)
+        if let before {
+            let filename = supplement ? "ci-panel-after-play.lgj" : "ci-panel-world.lgj"
+            try? before.write(to: dir.appendingPathComponent(filename), options: .atomic)
         }
         let liveArmy = model.state?.armies.firstIndex { $0.troops > 0 && $0.status != "destroyed" }
         let nation = supplement ? (model.state?.nations.firstIndex { $0.alive } ?? 0) : 0
@@ -1683,7 +1684,7 @@ enum ShotTour {
         var rows = [[String: Any]]()
         let meter = HitchMeter()
         for (name, panel) in scenes {
-            if supplement && !["nation", "army", "nations", "military"].contains(name) { continue }
+            if supplement && !["nation", "army", "nations", "military", "menu", "editor"].contains(name) { continue }
             if name == "army", liveArmy == nil { continue }
             meter.start()
             // Prime the display link before the first open so its first callback cannot
@@ -1759,6 +1760,7 @@ enum ShotTour {
                   let opening = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return }
             combined = opening
             combined["afterPlay"] = report
+            combined["extendedPanelChecks"] = true
         }
         if let data = try? JSONSerialization.data(withJSONObject: combined, options: .sortedKeys) {
             try? data.write(to: url, options: .atomic)

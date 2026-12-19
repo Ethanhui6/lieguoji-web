@@ -122,6 +122,22 @@ export function checkNativeTour(directory) {
       || !['averageMs','p95Ms','maxMs','hitches'].every(key => Number.isFinite(row[key]) && row[key] >= 0))) {
     throw Error('面板性能记录无效：世界未保持冻结、场景不完整或没有有效采样。');
   }
+  if (profile.extendedPanelChecks === true) {
+    const after = profile.afterPlay;
+    if (!after || after.phase !== 'afterPlay' || !after.frozen || !Number.isInteger(after.day)
+        || after.day !== after.endDay || after.day < profile.day || !/^[a-f0-9]{64}$/.test(after.contentSHA256)) {
+      throw Error('长局复测没有保持在同一存档和日期。');
+    }
+    for (const stage of [profile, after]) {
+      for (const scene of ['menu','editor','nation','nations','military']) {
+        const row = stage.panels?.find(entry => entry.scene === scene);
+        if (!row || !metricsOK(row) || row.dataFreshnessOK !== true || row.cycles !== 3
+            || row.firstInteractiveMs?.length !== 3 || !row.firstInteractiveMs.every(ms => Number.isFinite(ms) && ms >= 0)) {
+          throw Error('面板复测缺少有效回调或读到了旧数据 ' + scene);
+        }
+      }
+    }
+  }
   const colors = JSON.parse(readFileSync(join(directory,'color-contrast.json'),'utf8'));
   if(colors.version !== 1 || colors.passed !== true || !(colors.states >= 2) || !(colors.leastDifference >= 15)) {
     throw Error('国色区分回归失败：相邻国家最小色差 ΔE ' + Number(colors.leastDifference).toFixed(1) + '（' + colors.closestPair + '），低于 15。');

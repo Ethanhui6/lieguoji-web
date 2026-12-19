@@ -40,6 +40,24 @@ struct MenuSheet: View {
     @State private var eraText = ""
     @State private var yearText = ""
     @State private var uploadingCloud = false
+    @State private var saveRequest: UUID?
+
+    private func saveProgress() {
+        guard saveRequest == nil else { return }
+        let ticket = UUID(), epoch = model.worldEpoch
+        saveRequest = ticket
+        Task { @MainActor in
+            let ok = await model.saveNow()
+            // A save may complete after a swipe dismissal, a new page, or a new world.
+            guard saveRequest == ticket else { return }
+            saveRequest = nil
+            guard epoch == model.worldEpoch else { return }
+            GameFeel.shared.notify(ok ? .success : .error)
+            say(ok ? "已保存" : "保存失败，上一份存档已保留")
+            if ok { close() }
+        }
+    }
+
     var body: some View {
         ScrollView {
         LazyVStack(alignment: .leading, spacing: 14) {
@@ -78,25 +96,29 @@ struct MenuSheet: View {
                     onExport: { activeModal = .exported($0) }
                 )
             default:
-                MenuCloudAccountCard { loggedIn in
-                    activeModal = loggedIn ? .hubOpen : .authOpen
-                }
-                .padding(.horizontal, Theme.Layout.pageInset)
-
-                LazyVGrid(columns: [GridItem(.flexible(), spacing: 10), GridItem(.flexible(), spacing: 10)], spacing: 10) {
-                    menuTile(title: "保存进度", note: "立存此世卷宗", symbol: "bookmark.fill", tint: Theme.tealInk) {
-                        Task { let ok = await model.saveNow(); GameFeel.shared.notify(ok ? .success : .error); say(ok ? "已保存" : "保存失败"); close() }
-                    }
+                // Keep the first two actions in the same position as the account and
+                // secondary tools arrive. Never initialize the online card on the way in.
+                LazyVGrid(columns: [GridItem(.adaptive(minimum: 138), spacing: 10)], spacing: 10) {
+                    menuTile(title: "返回地图", note: "回到当前视野", symbol: "map", tint: Theme.tealInk, action: close)
+                    menuTile(title: saveRequest == nil ? "保存进度" : "正在保存", note: "立存此世卷宗",
+                             symbol: "bookmark.fill", tint: Theme.tealInk, action: saveProgress)
                     menuTile(title: "世界卷宗", note: "切换或管理存档", symbol: "books.vertical", tint: Theme.ink) { activeModal = .archive }
                     menuTile(title: "世界编辑", note: "改绘山河与列国", symbol: "paintbrush.pointed.fill", tint: Theme.tealInk) { openEditor() }
-                    menuTile(title: "开辟新世界", note: "重选地图与剧本", symbol: "globe.asia.australia", tint: Theme.goldDeep) { activeModal = .creating }
                 }
                 .padding(.horizontal, Theme.Layout.pageInset)
 
                 if StatisticsRead.OpeningBudget.shouldMountDeferredSection(
-                    settled: drawerSettled, reducedMotion: reduceMotion, interacting: page != "game") {
+                    settled: drawerSettled, reducedMotion: reduceMotion) {
+                    MenuCloudAccountCard { loggedIn in
+                        activeModal = loggedIn ? .hubOpen : .authOpen
+                    }
+                    .padding(.horizontal, Theme.Layout.pageInset)
                     SectionLabel("世局工具")
                     Group2 {
+                        Button { activeModal = .creating } label: {
+                            MenuRow(symbol: "globe.asia.australia", title: "开辟新世界")
+                        }.buttonStyle(.giltRow)
+                        Divider2()
                         Button {
                             GameFeel.shared.tap()
                             if let saved = model.saveCurrentWorldAsCustomScenario() {
@@ -166,6 +188,8 @@ struct MenuSheet: View {
         }
         .padding(.bottom, 24)
         }
+        .disabled(saveRequest != nil)
+        .onDisappear { saveRequest = nil }
         .modifier(SheetAppearance())
         .sheet(item: $activeModal) { modal in modalContent(modal) }
         .fileImporter(isPresented: $importing, allowedContentTypes: [.data, .item]) { result in
@@ -254,7 +278,7 @@ struct MenuSheet: View {
                     PhosphorIcon(glyph: .chevronRight, size: 11, weight: .light).foregroundStyle(Theme.teal.opacity(0.75))
                 }
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(title).font(Theme.serif(15.5)).foregroundStyle(Theme.ink).lineLimit(1)
+                    Text(title).font(Theme.serif(15.5)).foregroundStyle(Theme.ink).fixedSize(horizontal: false, vertical: true)
                     Text(note).font(Theme.caption).foregroundStyle(Theme.ink2).lineLimit(1)
                 }
             }

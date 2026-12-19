@@ -230,3 +230,25 @@ test('hub rejects a lost acknowledgement even if both target screenshots exist',
     finally { unlinkSync(f); }
   }
 });
+
+test('extended panel tour checks menu and editor after play without mixing saves or stale callbacks', t => {
+  const d=fixture(t);
+  const report=JSON.parse(readFileSync(join(d,'panel-profile.json'),'utf8'));
+  const row=scene=>({scene,cycles:3,samples:24,averageMs:12,p95Ms:16,p99Ms:20,maxMs:24,hitches:0,
+    dataFreshnessOK:true,firstInteractiveMs:[110,20,18]});
+  report.panels=['nation','nations','military','province','ranking','menu','editor'].map(row);
+  report.extendedPanelChecks=true;
+  report.afterPlay={phase:'afterPlay',day:20,endDay:20,frozen:true,contentSHA256:'b'.repeat(64),
+    panels:['menu','editor','nation','nations','military'].map(row)};
+  const run=()=>{writeFileSync(join(d,'panel-profile.json'),JSON.stringify(report));return checkNativeTour(d);};
+  assert.equal(run(),requiredShots.length+unitShots.length);
+  const after=report.afterPlay;
+  after.frozen=false;
+  assert.throws(run,/长局复测/);
+  after.frozen=true;
+  after.panels[1].dataFreshnessOK=false;
+  assert.throws(run,/editor/);
+  after.panels[1].dataFreshnessOK=true;
+  after.panels[0].firstInteractiveMs[0]=-1;
+  assert.throws(run,/menu/);
+});

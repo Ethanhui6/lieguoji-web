@@ -122,6 +122,31 @@ import LieguojiCore
     var streamConfigGen: UInt64 = 0
     private var merchantClock: Float = 0
     private var lastMerchantWallTime: CFTimeInterval = 0
+    private var cachedNationPaletteCSS: [String] = []
+    private var cachedNationPalette: [RGB] = []
+
+    /// 复用国色 RGB 调色板缓存，消除每推演步重复解析 200+ 次 CSS 十六进制字符串。
+    private func resolvedNationPalette() -> [RGB] {
+        guard let nations = map?.meta.nations else { return [] }
+        if cachedNationPaletteCSS.count == nations.count {
+            var same = true
+            for i in nations.indices where cachedNationPaletteCSS[i] != nations[i].color {
+                same = false
+                break
+            }
+            if same { return cachedNationPalette }
+        }
+        let fallbackRGB = RGB(0.32, 0.56, 0.36)
+        var css = [String](); css.reserveCapacity(nations.count)
+        var rgb = [RGB](); rgb.reserveCapacity(nations.count)
+        for n in nations {
+            css.append(n.color)
+            rgb.append(RGB(css: n.color) ?? fallbackRGB)
+        }
+        cachedNationPaletteCSS = css
+        cachedNationPalette = rgb
+        return rgb
+    }
     /// The deadline stays anchored to the last publication. UIKit can
     /// coalesce timers, so check the ticket again on the main actor.
     private func publishState() {
@@ -2532,7 +2557,7 @@ import LieguojiCore
             if aliveIds != controller.groupArmyIds { controller.groupArmyIds = aliveIds }
             if remapped != controller.groupArmies { controller.groupArmies = remapped }
         }
-        let groupSet = Set(controller.groupArmies)
+        let groupSet = controller.groupArmies.isEmpty ? Set<Int>() : Set(controller.groupArmies)
         let selected = resolveArmy(id: controller.selectedArmyId,
                                    fallback: controller.marchingArmy ?? controller.selectedArmy)?.index
         let manifest = PassageManifest(state)
@@ -2545,49 +2570,90 @@ import LieguojiCore
         }
         let selectedShip = selected.flatMap { manifest.carrier(for: state.armies[$0].id) }
         var groupShips = Set<String>()
-        for i in groupSet where state.armies.indices.contains(i) {
-            if let id = manifest.carrier(for: state.armies[i].id) { groupShips.insert(id) }
+        if !groupSet.isEmpty {
+            for i in groupSet where state.armies.indices.contains(i) {
+                if let id = manifest.carrier(for: state.armies[i].id) { groupShips.insert(id) }
+            }
         }
         var siegeRoster = SiegeMarker.Roster()
+        var besieged = Set<Int>()
         if !state.sieges.isEmpty, let provinces = map?.meta.provinces {
+            besieged.reserveCapacity(state.sieges.count)
             for entry in state.sieges {
+                besieged.insert(entry.province)
                 guard let siege = entry.current(in: state), provinces.indices.contains(siege.province) else { continue }
                 let site = provinces[siege.province]
                 siegeRoster.add(province: siege.province, city: SIMD2(site.x, site.y),
                                 defender: siege.nation, attacker: siege.attacker)
             }
         }
+        let fleetList = state.fleets ?? []
+        let badgeCount = state.armies.count + fleetList.count
+        var counts = [String: String](minimumCapacity: badgeCount)
+        var ratios = [String: Float](minimumCapacity: badgeCount)
+        var barColors = [String: RGB](minimumCapacity: badgeCount)
+        var garrisons = GarrisonRoster()
+        let fallbackRGB = RGB(0.32, 0.56, 0.36)
+        let nationPalette = resolvedNationPalette()
+        @inline(__always) func nationRGB(_ n: Int) -> RGB {
+            (n >= 0 && n < nationPalette.count) ? nationPalette[n] : fallbackRGB
+        }
+        let showAIDebug = (controller.display.aiDebugOverlay == true)
+        var debugSegs = [MapRenderer.AIDebugSegment]()
+        if showAIDebug { debugSegs.reserveCapacity(badgeCount) }
         var sprites = [MapRenderer.ArmySprite]()
-        sprites.reserveCapacity(state.armies.count)
+        sprites.reserveCapacity(state.armies.count + fleetList.count + (state.ports?.count ?? 0) + 20)
+        // 单趟融合遍历陆军：同步构造渲染军标、围城名册、驻军编组与兵牌字典，省去二次全军遍历与重复承运哈希查找。
         for (i, a) in state.armies.enumerated() {
-            guard a.troops > 0, a.status != "destroyed", a.x.isFinite && a.y.isFinite,
-                  manifest.carrier(for: a.id) == nil else { continue }
-            let isSel = i == selected || groupSet.contains(i)
-            let crossing = manifest.crossing(a.id)
-            let embarked = manifest.transportIcon(for: a)
+            guard a.troops > 0, a.status != "destroyed", manifest.carrier(for: a.id) == nil else { continue }
             let facing = battleFronts.facing[a.id]
-            if !state.sieges.isEmpty {
-                siegeRoster.consider(index: sprites.count, key: a.id, province: a.province, nation: a.nation,
-                                     position: SIMD2(a.x, a.y), status: a.status, travel: a.travel,
-                                     unavailable: crossing || embarked || a.embarked == true || a.reorganizing == true,
-                                     contact: facing != nil)
+            if a.x.isFinite && a.y.isFinite {
+                let isSel = i == selected || (!groupSet.isEmpty && groupSet.contains(i))
+                let crossing = manifest.crossing(a.id)
+                let embarked = manifest.transportIcon(for: a)
+                if !state.sieges.isEmpty {
+                    siegeRoster.consider(index: sprites.count, key: a.id, province: a.province, nation: a.nation,
+                                         position: SIMD2(a.x, a.y), status: a.status, travel: a.travel,
+                                         unavailable: crossing || embarked || a.embarked == true || a.reorganizing == true,
+                                         contact: facing != nil)
+                }
+                let cult = state.nations.indices.contains(a.nation) ? (state.nations[a.nation].culture ?? "") : ""
+                sprites.append(MapRenderer.ArmySprite(army: i, x: a.x, y: a.y, unit: a.unit, nation: a.nation, selected: isSel, key: a.id,
+                                              tier: a.troops < 2000 ? 1 : a.troops < 6000 ? 2 : 3,
+                                              banner: a.banner == "ruler" ? 2 : a.banner == "general" ? 1 : 0,
+                                              reorganizing: a.reorganizing ?? false,
+                                              fighting: a.status == "fighting" || facing != nil,
+                                              facing: facing,
+                                              retreating: a.status == "retreating",
+                                              culture: cult,
+                                              embarked: embarked,
+                                              pathHash: crossing ? 0 : (a.pathHash ?? 0),
+                                              pathSpeed: a.pathSpeed ?? 0,
+                                              pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual, watched: a.watched == true,
+                                              cityGate: a.cityGate, cityProvince: a.travel == "moving" ? a.destination : a.province,
+                                              travel: a.travel, crossing: crossing,
+                                              transfer: crossing ? manifest.transfer(for: a) : nil))
             }
-            let cult = state.nations.indices.contains(a.nation) ? (state.nations[a.nation].culture ?? "") : ""
-            sprites.append(MapRenderer.ArmySprite(army: i, x: a.x, y: a.y, unit: a.unit, nation: a.nation, selected: isSel, key: a.id,
-                                          tier: a.troops < 2000 ? 1 : a.troops < 6000 ? 2 : 3,
-                                          banner: a.banner == "ruler" ? 2 : a.banner == "general" ? 1 : 0,
-                                          reorganizing: a.reorganizing ?? false,
-                                          fighting: a.status == "fighting" || facing != nil,
-                                          facing: facing,
-                                          retreating: a.status == "retreating",
-                                          culture: cult,
-                                          embarked: embarked,
-                                          pathHash: crossing ? 0 : (a.pathHash ?? 0),
-                                          pathSpeed: a.pathSpeed ?? 0,
-                                          pathPoints: armyRoutes.points(id: a.id, flat: a.pathPoints), manual: a.manual, watched: a.watched == true,
-                                          cityGate: a.cityGate, cityProvince: a.travel == "moving" ? a.destination : a.province,
-                                          travel: a.travel, crossing: crossing,
-                                          transfer: crossing ? manifest.transfer(for: a) : nil))
+            if showAIDebug {
+                let stTag = a.aiStateLabel ?? (a.embarked == true ? "跨海航渡" : (a.status == "fighting" ? "交战中" : (a.status == "retreating" ? "撤退修整" : "待命")))
+                let tPart = a.aiTalent.map { "·T\($0)" } ?? ""
+                counts[a.id] = MapClutterPolicy.cleanTroopBadge(troops: a.troops, debugSuffix: "[\(stTag)\(tPart)]")
+                if let tx = a.aiTargetX, let ty = a.aiTargetY, tx.isFinite && ty.isFinite {
+                    debugSegs.append(MapRenderer.AIDebugSegment(x0: a.x, y0: a.y, x1: tx, y1: ty, kind: a.aiLineKind ?? 1))
+                }
+            } else {
+                counts[a.id] = MapClutterPolicy.cleanTroopBadge(troops: a.troops)
+            }
+            let denom = max(a.troops, a.full ?? a.troops, 1)
+            if !showAIDebug, a.status == "idle", a.travel == "arrived" || a.travel == "halted",
+               !a.manual, a.watched != true, a.reorganizing != true, a.embarked != true,
+               a.duty == nil || a.duty == "guarding", a.encircled != true,
+               a.seaSupplyCut != true, (a.landingDays ?? 0) <= 0, manifest.trip(for: a.id) == nil,
+               facing == nil, !besieged.contains(a.province) {
+                garrisons.add(id: a.id, nation: a.nation, province: a.province, count: a.troops, capacity: denom)
+            }
+            ratios[a.id] = Float(a.troops) / Float(denom)
+            barColors[a.id] = nationRGB(a.nation)
         }
         siegeRoster.assign { sprites[$0].siege = $1 }
         // 海格中心已经过引擎校验。两档港标、舰队、航线、封锁旗和点选不得各自另造坐标。
@@ -2603,10 +2669,11 @@ import LieguojiCore
                                                    nation: p.occupier, selected: false, key: anchor.key))
         }
         refreshLanes(anchors)
-        for (i, f) in (state.fleets ?? []).enumerated() where f.ships > 0 && f.status != "lost" {
+        // 单趟融合遍历舰队：同步构造舰队精灵与血条/标牌字典。
+        for (i, f) in fleetList.enumerated() where f.ships > 0 && f.status != "lost" {
             // One to three ships on the map for one, two to three, and four or more hulls.
             let cult = state.nations.indices.contains(f.nation) ? (state.nations[f.nation].culture ?? "") : ""
-            sprites.append(MapRenderer.ArmySprite(army: -(i + 1), x: f.x, y: f.y, unit: "Fleet", nation: f.nation, selected: i == choosing || groupShips.contains(f.id), key: f.id,
+            sprites.append(MapRenderer.ArmySprite(army: -(i + 1), x: f.x, y: f.y, unit: "Fleet", nation: f.nation, selected: i == choosing || (!groupShips.isEmpty && groupShips.contains(f.id)), key: f.id,
                                                   tier: f.ships >= 4 ? 3 : f.ships >= 2 ? 2 : 1,
                                                   banner: (f.ships >= 4 || f.decision == "busy") ? 1 : 0,
                                                   fighting: f.decision == "busy",
@@ -2616,6 +2683,21 @@ import LieguojiCore
                                                   pathPoints: fleetRoutes.points(id: f.id, flat: f.pathPoints), manual: f.manual, watched: f.watched == true,
                                                   travel: f.travel, crossing: manifest.atBerth(f.id),
                                                   passenger: manifest.passenger(on: f.id)))
+            if showAIDebug {
+                let voyage = manifest.mark(on: f.id)
+                let mark: String? = f.decision == "busy" ? "海战" : voyage ?? (f.decision == "attacking" ? "夺港" : f.decision == "resupply" ? "补粮" : f.travel == "moving" ? "巡航" : nil)
+                let rolePrefix = f.aiRoleTag.map { "\($0)·" } ?? ""
+                let stTag = f.aiStateLabel ?? (mark ?? "外环警戒")
+                let tPart = f.aiTalent.map { "·T\($0)" } ?? ""
+                counts[f.id] = MapClutterPolicy.cleanFleetBadge(ships: f.ships, debugSuffix: "[\(rolePrefix)\(stTag)\(tPart)]")
+                if let tx = f.aiTargetX, let ty = f.aiTargetY, tx.isFinite && ty.isFinite {
+                    debugSegs.append(MapRenderer.AIDebugSegment(x0: f.x, y0: f.y, x1: tx, y1: ty, kind: f.aiLineKind ?? 2))
+                }
+            } else {
+                counts[f.id] = MapClutterPolicy.cleanFleetBadge(ships: f.ships)
+            }
+            ratios[f.id] = Float(min(1, max(0.05, f.hull)))
+            barColors[f.id] = nationRGB(f.nation)
         }
         // v17.1.1 商船航速与零闪烁终极修复：
         // 1) 真实缓慢远洋航速（2.8 图格/秒，完全独立于 64× 倍速）；
@@ -2648,70 +2730,17 @@ import LieguojiCore
             }
         }
         // Fleet and land stacks already spread in screen space. Never translate their routes or berth positions.
-        // 兵力条与兵力字（预建国色查表，避免每步重复解析 200+ 次 CSS 十六进制字符串）。
-        let badgeCount = state.armies.count + (state.fleets?.count ?? 0)
-        var counts = [String: String](minimumCapacity: badgeCount)
-        var ratios = [String: Float](minimumCapacity: badgeCount)
-        var barColors = [String: RGB](minimumCapacity: badgeCount)
-        var garrisons = GarrisonRoster()
-        let besieged = Set(state.sieges.map(\.province))
-        let fallbackRGB = RGB(0.32, 0.56, 0.36)
-        let nationPalette: [RGB] = map?.meta.nations.map { RGB(css: $0.color) ?? fallbackRGB } ?? []
-        func nationRGB(_ n: Int) -> RGB {
-            (n >= 0 && n < nationPalette.count) ? nationPalette[n] : fallbackRGB
-        }
-        let showAIDebug = (controller.display.aiDebugOverlay == true)
-        var debugSegs = [MapRenderer.AIDebugSegment]()
-        if showAIDebug { debugSegs.reserveCapacity(state.armies.count + (state.fleets?.count ?? 0)) }
-        for a in state.armies where a.troops > 0 && a.status != "destroyed" {
-            guard manifest.carrier(for: a.id) == nil else { continue }
-            if showAIDebug {
-                let stTag = a.aiStateLabel ?? (a.embarked == true ? "跨海航渡" : (a.status == "fighting" ? "交战中" : (a.status == "retreating" ? "撤退修整" : "待命")))
-                let tPart = a.aiTalent.map { "·T\($0)" } ?? ""
-                counts[a.id] = MapClutterPolicy.cleanTroopBadge(troops: a.troops, debugSuffix: "[\(stTag)\(tPart)]")
-                if let tx = a.aiTargetX, let ty = a.aiTargetY, tx.isFinite && ty.isFinite {
-                    debugSegs.append(MapRenderer.AIDebugSegment(x0: a.x, y0: a.y, x1: tx, y1: ty, kind: a.aiLineKind ?? 1))
-                }
-            } else {
-                counts[a.id] = MapClutterPolicy.cleanTroopBadge(troops: a.troops)
-            }
-            let denom = max(a.troops, a.full ?? a.troops, 1)
-            if !showAIDebug, a.status == "idle", a.travel == "arrived" || a.travel == "halted",
-               !a.manual, a.watched != true, a.reorganizing != true, a.embarked != true,
-               a.duty == nil || a.duty == "guarding", a.encircled != true,
-               a.seaSupplyCut != true, (a.landingDays ?? 0) <= 0, manifest.trip(for: a.id) == nil,
-               battleFronts.facing[a.id] == nil, !besieged.contains(a.province) {
-                garrisons.add(id: a.id, nation: a.nation, province: a.province, count: a.troops, capacity: denom)
-            }
-            ratios[a.id] = Float(a.troops) / Float(denom)
-            barColors[a.id] = nationRGB(a.nation)
-        }
-        for f in state.fleets ?? [] where f.ships > 0 && f.status != "lost" {
-            if showAIDebug {
-                let voyage = manifest.mark(on: f.id)
-                let mark: String? = f.decision == "busy" ? "海战" : voyage ?? (f.decision == "attacking" ? "夺港" : f.decision == "resupply" ? "补粮" : f.travel == "moving" ? "巡航" : nil)
-                let rolePrefix = f.aiRoleTag.map { "\($0)·" } ?? ""
-                let stTag = f.aiStateLabel ?? (mark ?? "外环警戒")
-                let tPart = f.aiTalent.map { "·T\($0)" } ?? ""
-                counts[f.id] = MapClutterPolicy.cleanFleetBadge(ships: f.ships, debugSuffix: "[\(rolePrefix)\(stTag)\(tPart)]")
-                if let tx = f.aiTargetX, let ty = f.aiTargetY, tx.isFinite && ty.isFinite {
-                    debugSegs.append(MapRenderer.AIDebugSegment(x0: f.x, y0: f.y, x1: tx, y1: ty, kind: f.aiLineKind ?? 2))
-                }
-            } else {
-                counts[f.id] = MapClutterPolicy.cleanFleetBadge(ships: f.ships)
-            }
-            ratios[f.id] = Float(min(1, max(0.05, f.hull)))
-            barColors[f.id] = nationRGB(f.nation)
-        }
         if showAIDebug || !controller.aiDebugSegments.isEmpty {
             controller.aiDebugSegments = showAIDebug ? debugSegs : []
             controller.aiDebugRevision &+= 1
         }
-        controller.troopTexts = counts
-        controller.troopRatios = ratios
-        controller.troopBarColors = barColors
-        controller.garrisons = garrisons.matches
-        controller.armies = sprites
+        controller.applyArmyFrame(
+            armies: sprites,
+            troopTexts: counts,
+            troopRatios: ratios,
+            troopBarColors: barColors,
+            garrisons: garrisons.matches
+        )
         let activeRouteId: String? = {
             if selectedShip == nil, let selected, state.armies.indices.contains(selected), state.armies[selected].travel == "moving" {
                 return state.armies[selected].id

@@ -1817,8 +1817,18 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 uploadSea()
             }
         }
-        nationColors = next.meta.nations.map { RGB(css: $0.color) ?? RGB(0.6, 0.6, 0.6) }
-        invalidateSpriteMeta()
+        var nationColorsChanged = lastNationColorCSS.count != next.meta.nations.count
+        if !nationColorsChanged {
+            for i in next.meta.nations.indices where lastNationColorCSS[i] != next.meta.nations[i].color {
+                nationColorsChanged = true
+                break
+            }
+        }
+        if nationColorsChanged {
+            lastNationColorCSS = next.meta.nations.map(\.color)
+            nationColors = next.meta.nations.map { RGB(css: $0.color) ?? RGB(0.6, 0.6, 0.6) }
+            invalidateSpriteMeta()
+        }
         let capitals = next.meta.nations.map(\.capital)
         let rebuildIcons = !noStatic && (icons == nil || capitals != lastCapitalKey)
         if rebuildIcons { lastCapitalKey = capitals }
@@ -1940,6 +1950,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
 
     var workRevision = MapWorkRevision()
     private var lastCapitalKey: [Int] = []
+    private var lastNationColorCSS: [String] = []
     var borderWide = Set<Int>()
     var onOutlines: (() -> Void)?
 

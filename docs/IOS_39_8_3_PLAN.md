@@ -4,7 +4,7 @@
 
 ## 44.2.4 至 44.3.3 · 大战负载、军情追踪与可读性
 
-**进度 7/10。** Wave 1（`44.2.6`–`44.2.8`）已推送 `main` 打包发布；按用户批准的重构总计划表继续在本地推进 Wave 2（`44.2.9` 视觉材质/动效/封面与 HUD 精修、`44.3.0` 抽屉信息层级与防卡中卡、`44.3.1` SwiftUI/Metal 零风暴提速、`44.3.2` 推演引擎热路径 SoA 加速），待 `44.2.8` 发布完成后再择机合入 `main`。
+**进度 8/10。** Wave 1（`44.2.6`–`44.2.8`）已推送 `main` 打包发布；按用户批准的重构总计划表继续在本地推进 Wave 2（`44.2.9` 视觉材质/动效/封面与 HUD 精修、`44.3.0` 抽屉信息层级与防卡中卡、`44.3.1` SwiftUI/Metal 零风暴提速、`44.3.2` 推演引擎热路径 SoA 加速），待 `44.2.8` 发布完成后再择机合入 `main`。
 
 | 版本 / 构建 | 玩家能看到的功能 | 具体分工与验收 | 进度 |
 |---|---|---|---|
@@ -14,8 +14,8 @@
 | **44.2.7 / 826** | 废除开局“先缩再放”运镜，重写为定焦 1.06×→1.00× 温润水墨展卷（新局 3.0s / 续玩 1.4s），移除 3.9MB 废弃静图 | 反重力 · OpeningCameraFlight、LaunchCeremony、MapShaders、MapView、GameBottomDockViews、DawnPass.imageset、探针测试 | 已推送 `main` · `31534fba` |
 | **44.2.8 / 827** | 根治 7 大军队策略徘徊死循环（边界鬼畜进退、港口↔内陆拉扯、突出部往返、半路掉头、集结漂移、目标乱跳、追尾合编） | 反重力 · ArmyOrders、WarCouncil、UnifiedMilitaryDirector、OperationalAI、TheaterCommandAI、StrategicAI、AIWatchdog、MotionSmoothingV178、ArmyAntiOscillation4428Tests | 已推送 `main` · `c453bdcb`（打包中） |
 | **44.2.9 / 828** | 去除全站悬浮层厚重实时模糊与双层重影，统一五档自然物理弹簧、封面敞开实时山河与消除悬浮提示首帧跳动 | 反重力 · GiltTokens、FolioSlip、LieguojiApp、GiltComponents、HeraldScene、GiltMotion、PaperUI、TitleViews、TitleAtlasHeading、GameTopBarViews | 本地已提交 · `0a9ef6ad` |
-| **44.3.0 / 829** | 清零全站 7 处原生系统 ProgressView 并写入门禁，统一城镇精绘/外交文书/宣战比对/州郡更名弹窗与州郡 KPI 立体卡片 | 反重力 · SettlementPackView、StorageManagementView、MapChartImportSheet、MapEditor、MilitaryOverview、TitleViews、DiplomacySheets、NationSheet、ProvinceSheet、check-quality-gates | 本地已提交 |
-| **44.3.1 / 830** | 离线程构建军标渲染帧、预缓存国色调色板、细化状态广播与预热缩放山脊/建筑台阶，消除高负载拖图掉帧 | 反重力 · GameModel、MapController、MapRenderer、MapRenderer+DrawPass | 待做 |
+| **44.3.0 / 829** | 清零全站 7 处原生系统 ProgressView 并写入门禁，统一城镇精绘/外交文书/宣战比对/州郡更名弹窗与州郡 KPI 立体卡片 | 反重力 · SettlementPackView、StorageManagementView、MapChartImportSheet、MapEditor、MilitaryOverview、TitleViews、DiplomacySheets、NationSheet、ProvinceSheet、check-quality-gates | 本地已提交 · `dac58c79` |
+| **44.3.1 / 830** | 融合单趟军标与兵牌帧构造并原子提交，预缓存国色调色板，战时夺城跳过冗余军标元数据重建，4.5× 提前异步预热立体山脊消除缩放顿挫 | 反重力 · GameModel、MapController、MapRenderer、MapRenderer+DrawPass | 本地已提交 |
 | **44.3.2 / 831** | 推演引擎热路径进一步向 SoA 与索引快路径收敛，降低中后期大战单日耗时并 100% 保持确定性 | 反重力 · LieguojiCore 热路径模块与回归测试 | 待做 |
 | **44.3.3 / 832** | 快报突出当下战果，史册按年代分清来龙去脉 | 反重力 CLI · HeraldScene。Codex · ChronicleViews。复查长国名、战果、来源及返回位置 | 待做 |
 

@@ -169,6 +169,7 @@ import LieguojiCore
     /// 显示设置 (web 0.5.40 map display options), kept between launches.
     @Published var display = DisplaySettings.load() {
         didSet {
+            guard oldValue != display else { return }
             display.save()
             if oldValue.aiDebugOverlay != display.aiDebugOverlay {
                 onAIDebugOverlayChanged?()
@@ -177,7 +178,13 @@ import LieguojiCore
         }
     }
     /// 推演与画面 settings (armies shown, war arrows, icon size, frame rate, autosave).
-    @Published var play = PlaySettings.load() { didSet { play.save(); scheduleSync() } }
+    @Published var play = PlaySettings.load() {
+        didSet {
+            guard oldValue != play else { return }
+            play.save()
+            scheduleSync()
+        }
+    }
     /// Province to fly to; the id makes repeated requests for the same province animate again.
     var focus: (province: Int, id: UUID)? { didSet { scheduleSync() } }
     var resetRequest = UUID() { didSet { onFramingRequest?() } }
@@ -202,11 +209,42 @@ import LieguojiCore
     func face(_ angle: Double) { orientationRequest = (angle, UUID()) }
     var zoomRequest: (factor: Double, id: UUID)? { didSet { scheduleSync() } }
     /// Army icons and the selected army's remaining route, from the simulation (nil keeps the opening icons).
-    var armies: [MapRenderer.ArmySprite]? { didSet { armiesRevision &+= 1; troopsRevision &+= 1; scheduleSync() } }
-    var route: [SIMD2<Float>] = [] { didSet { armiesRevision &+= 1; scheduleSync() } }
+    private var batchingArmyFrame = false
+    var armies: [MapRenderer.ArmySprite]? {
+        didSet {
+            guard !batchingArmyFrame else { return }
+            armiesRevision &+= 1; troopsRevision &+= 1; scheduleSync()
+        }
+    }
+    var route: [SIMD2<Float>] = [] {
+        didSet {
+            guard oldValue != route else { return }
+            armiesRevision &+= 1; scheduleSync()
+        }
+    }
     private(set) var armiesRevision = 0
     /// Bumped whenever armies, troop counts/ratios/colors, or seaPorts change so pan frames never copy large troop dictionaries.
     var troopsRevision: UInt64 = 0
+
+    /// 原子提交单步军标与兵牌帧：合并 5 次分散写入为 1 次版本推进与 1 次地图同步。
+    func applyArmyFrame(
+        armies nextArmies: [MapRenderer.ArmySprite],
+        troopTexts nextTexts: [String: String],
+        troopRatios nextRatios: [String: Float],
+        troopBarColors nextColors: [String: RGB],
+        garrisons nextGarrisons: [String: GarrisonRoster.Strength]
+    ) {
+        batchingArmyFrame = true
+        troopTexts = nextTexts
+        troopRatios = nextRatios
+        troopBarColors = nextColors
+        garrisons = nextGarrisons
+        armies = nextArmies
+        batchingArmyFrame = false
+        armiesRevision &+= 1
+        troopsRevision &+= 1
+        scheduleSync()
+    }
     @Published var selectedArmy: Int? { didSet { if oldValue != selectedArmy { scheduleSync() } } }
     /// 选中军队的稳定 ID（推演中数组下标变化或军队覆灭时仍能准确找回，避免点军团出现空白页）。
     let entityPanelIdentity = EntityPanelIdentity()
@@ -281,11 +319,11 @@ import LieguojiCore
     /// How long army icons glide to their next positions (the play step interval).
     var tween: Double = 0.3
     /// Troop / ship counts by army or fleet id, shown under the icons when zoomed in.
-    var troopTexts: [String: String] = [:] { didSet { troopsRevision &+= 1; scheduleSync() } }
+    var troopTexts: [String: String] = [:] { didSet { guard !batchingArmyFrame else { return }; troopsRevision &+= 1; scheduleSync() } }
     /// Per-army strength ratio (troops / full) or fleet hull (0…1), rendered as a crisp bar directly under each icon.
-    var troopRatios: [String: Float] = [:] { didSet { troopsRevision &+= 1; scheduleSync() } }
-    var troopBarColors: [String: RGB] = [:] { didSet { troopsRevision &+= 1; scheduleSync() } }
-    var garrisons: [String: GarrisonRoster.Strength] = [:] { didSet { troopsRevision &+= 1; scheduleSync() } }
+    var troopRatios: [String: Float] = [:] { didSet { guard !batchingArmyFrame else { return }; troopsRevision &+= 1; scheduleSync() } }
+    var troopBarColors: [String: RGB] = [:] { didSet { guard !batchingArmyFrame else { return }; troopsRevision &+= 1; scheduleSync() } }
+    var garrisons: [String: GarrisonRoster.Strength] = [:] { didSet { guard !batchingArmyFrame else { return }; troopsRevision &+= 1; scheduleSync() } }
     /// 战争晕染（墨场）：本步的行军、守军、围城与最近的攻占（GameModel.refreshWashes），与世界代次（读档、换世界时变）。
     var washes = WashFrame.empty { didSet { scheduleSync() } }
     /// 本步阵亡军队（军队标识 → 阵亡时刻，秒，自本步动画开始）：图标停到那一刻，阵亡动画同时开始。
@@ -297,7 +335,7 @@ import LieguojiCore
     /// 当前着色视图的标识（同一视图里填色随推演刷新时渐变，换视图时瞬切）。
     var viewKey = "" { didSet { if oldValue != viewKey { scheduleSync() } } }
     /// 四时节气光影相位（0..1，由模拟日期驱动）。
-    var seasonPhase: Float = -1 { didSet { scheduleSync() } }
+    var seasonPhase: Float = -1 { didSet { if abs(oldValue - seasonPhase) > 0.0002 { scheduleSync() } } }
     /// 当前真实历史地理分区（用于流式加载 HotPack v6 8K–16K 卫星地貌瓦片 `ReliefTiles/{region}.lgtr`）。
     var activeHistoricalRegion: String = "" { didSet { if oldValue != activeHistoricalRegion { scheduleSync() } } }
     /// 当前历史时代标识（用于同步 HotPack v6 `EraUnits/{era}/` 时代高清兵模贴图）。
@@ -322,13 +360,13 @@ import LieguojiCore
     private(set) var seaLaneRevision: UInt64 = 0
     var seaLaneVertices: [Float] = [] { didSet { seaLaneRevision &+= 1; scheduleSync() } }
     /// 要塞 marks: the cities of fortified provinces, in map units.
-    var forts: [SIMD2<Float>] = [] { didSet { scheduleSync() } }
+    var forts: [SIMD2<Float>] = [] { didSet { if oldValue != forts { scheduleSync() } } }
     /// 圣地 marks: the cities of holy provinces, in map units.
-    var holy: [SIMD2<Float>] = [] { didSet { scheduleSync() } }
+    var holy: [SIMD2<Float>] = [] { didSet { if oldValue != holy { scheduleSync() } } }
     /// 已建成天下奇观坐标（在地图上绘出重檐金顶古阁）。
-    var wonders: [SIMD2<Float>] = [] { didSet { scheduleSync() } }
+    var wonders: [SIMD2<Float>] = [] { didSet { if oldValue != wonders { scheduleSync() } } }
     /// 已发掘四海古迹坐标（在地图上绘出古铜青玉星碑）。
-    var ruins: [SIMD2<Float>] = [] { didSet { scheduleSync() } }
+    var ruins: [SIMD2<Float>] = [] { didSet { if oldValue != ruins { scheduleSync() } } }
     /// A fleet waiting for its port: the next province tap is its destination.
     @Published var marchingFleet: Int? { didSet { if oldValue != marchingFleet { scheduleSync() } } }
     /// 绘制疆域: provinces tapped or dragged over go to this state.
@@ -352,9 +390,9 @@ import LieguojiCore
     @Published var brushName: String? { didSet { if oldValue != brushName { scheduleSync() } } }
     var brushAction: ((Int) -> Void)?
     /// 地图标注.
-    var customLabels: [GameModel.MapLabel] = [] { didSet { scheduleSync() } }
-    var customImages: [GameModel.MapImage] = [] { didSet { scheduleSync() } }
-    var customRivers: [[Float]] = [] { didSet { scheduleSync() } }
+    var customLabels: [GameModel.MapLabel] = [] { didSet { if oldValue != customLabels { scheduleSync() } } }
+    var customImages: [GameModel.MapImage] = [] { didSet { if oldValue != customImages { scheduleSync() } } }
+    var customRivers: [[Float]] = [] { didSet { if oldValue != customRivers { scheduleSync() } } }
     /// 连续长按拖拽阶段（v39.2.6：直通 120Hz 径向轮盘按住扫选，不走 `@Published` 避免重绘整棵 HUD）。
     enum LongPressPhase {
         case began, changed, ended, cancelled

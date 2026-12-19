@@ -244,9 +244,13 @@ extension MapRenderer {
             routeActiveWorkerID != 0 || routePendingRequest != nil {
             clearSettlementRoutes()
         }
-        let showRidges = (display.mapDetail ?? true) && display.tabletop != false && camera.scale > 8
+        let ridgesReady = (display.mapDetail ?? true) && display.tabletop != false
             && canDrawLand && palaceAssets != nil && landDepthState != nil && seaDepthState != nil
-        if showRidges { prepareRidges() }
+        let showRidges = ridgesReady && camera.scale > 8
+        // 放大至 4.5× 以上即提前异步预建山脊网格，消除跨越 8× 倍率门槛时的瞬间顿挫与突显。
+        if showRidges || (ridgesReady && reveal >= 1 && !Energy.hot && camera.scale > 4.5) {
+            prepareRidges()
+        }
         drewSummit = false
         updateFieldDetail(enabled: showArmies && !armySprites.isEmpty && display.tabletop != false &&
             canDrawLand && reveal >= 1 && camera.pitch > 0.02 && camera.scale > 10 &&

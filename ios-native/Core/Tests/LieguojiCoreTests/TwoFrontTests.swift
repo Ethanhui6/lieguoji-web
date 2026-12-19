@@ -7,7 +7,7 @@ final class TwoFrontTests: XCTestCase {
                       manual:Bool = false, retreat:Bool = false, regroup:Bool = false, engaged:Bool = false) -> F {
         F(id:id,nation:"ours",troops:troops,x:Double(p)*10,y:0,cell:p,provinceIndex:p,provinceController:"ours",
           manual:manual,retreating:retreat,reorganizing:regroup,fighting:engaged,still:toward == nil || toward == p,
-          pledge:nil,ordered:toward,waited:0,morale:90,supplies:90,isFast:false)
+          pledge:nil,ordered:toward,waited:0,morale:90,supplies:90,troopRatio:1.0,resting:false,isFast:false)
     }
     // W - depot - E with one enemy behind each front. Geometry, access and IQ fixed.
     private func context(_ troops:[F],_ w:Double,_ e:Double,_ day:Int,capital:Int = 1,siege:Double = 0) -> ArmyOrders.CouncilContext {
@@ -24,7 +24,7 @@ final class TwoFrontTests: XCTestCase {
             protrudingFlags:Array(repeating:false,count:5),provDefense:Array(repeating:1,count:5),provMountain:Array(repeating:false,count:5),
             provinceAt:ix,ownedBy:["ours":[0,1,2],"red":[3],"blue":[4]],presentTroopsByProv:present,geo:geo,
             forcesOf:["ours":troops],strength:["ours":total,"red":w,"blue":e],people:["ours":50000,"red":50000,"blue":50000],
-            meanPopulation:50000,sieges:sieges,capitalByNation:["ours":capital],iqByNation:[:],nationIndex:["ours":0,"red":1,"blue":2],
+            meanPopulation:50000,sieges:sieges,capitalByNation:["ours":capital],iqByNation:[:],retreatFloorByNation:[:],nationIndex:["ours":0,"red":1,"blue":2],
             accessBits:[1,2,4],wordStride:1,nationCount:3,ports:[],portPidSet:[],seed:"B03.1",blunderDayBucket:day/10,
             worldDay:day,scenarioId:"",isHistoricalRoute:false,specByNation:[:],firedEvents:[],unitKindsEnabled:true,
             strategicMustHold:[],theaterBreach:[:],theaterPinches:[:],theaterSuperForts:[:])

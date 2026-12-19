@@ -9,7 +9,7 @@ final class ReliefRoute720Tests: XCTestCase {
         Snap(id: id, nation: "home", troops: troops, x: [0, 1, 0.5, 6, 100, 0.1, -10][p], y: 0,
              cell: p, provinceIndex: p, provinceController: "home", manual: false, retreating: false,
              reorganizing: false, fighting: false, still: to == nil, pledge: nil, ordered: to,
-             waited: 0, morale: morale, supplies: supplies, isFast: false)
+             waited: 0, morale: morale, supplies: supplies, troopRatio: 1.0, resting: false, isFast: false)
     }
 
     // The reserve one coordinate away must cross a neutral corridor or detour
@@ -34,7 +34,7 @@ final class ReliefRoute720Tests: XCTestCase {
             presentTroopsByProv: [["red":invaders],[:],[:],[:],[:],[:],[:]], geo: geo,
             forcesOf: ["home":units], strength: ["home":units.reduce(0) { $0 + $1.troops }, "red":1000],
             people: ["home":50000,"red":50000], meanPopulation: 50000, sieges: [],
-            capitalByNation: ["home":capital], iqByNation: [:], nationIndex: ["home":0,"neutral":1,"red":2],
+            capitalByNation: ["home":capital], iqByNation: [:], retreatFloorByNation: [:], nationIndex: ["home":0,"neutral":1,"red":2],
             accessBits: [access ? 3 : 1, 2, 4], wordStride: 1, nationCount: 3, ports: [], portPidSet: [],
             seed: "relief720", blunderDayBucket: 0, worldDay: 1, scenarioId: "", isHistoricalRoute: false,
             specByNation: [:], firedEvents: [], unitKindsEnabled: true,

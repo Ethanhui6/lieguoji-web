@@ -4212,6 +4212,7 @@ final class MapRenderer: NSObject, MTKViewDelegate {
                 if let offset = projected.offset { scratchTargetSpreadVec[i] = offset }
             }
         }
+        contactMarkers.settle(offsets: &scratchTargetSpreadVec, sieges: scratchSiegeIndices, projections: &siegeProjections)
         // Leave the hull at its true berth. The gangway follows the projected
         // coast direction, even after a rotation or a change in tabletop pitch.
         if !gangways.isEmpty {

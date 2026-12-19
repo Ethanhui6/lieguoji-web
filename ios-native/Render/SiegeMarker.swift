@@ -86,7 +86,9 @@ struct SiegeMarker: Equatable {
         let marker: SiegeMarker
         let position: SIMD2<Float>
         let selected: Bool
-        let offset: SIMD2<Float>?
+        fileprivate(set) var offset: SIMD2<Float>?
+        private let requested: SIMD2<Float>?
+        fileprivate let mobility: Float
         private let fallback: SIMD2<Float>
 
         init(marker: SiegeMarker, position: SIMD2<Float>, selected: Bool, view: View,
@@ -95,14 +97,19 @@ struct SiegeMarker: Equatable {
             self.position = position
             self.selected = selected
             self.fallback = fallback
-            self.offset = marker.offset(at: position, selected: selected, view: view, fallback: fallback)
+            let placement = marker.placement(at: position, selected: selected, view: view, fallback: fallback)
+            requested = placement?.offset
+            mobility = 1 - (placement?.blend ?? 0)
+            offset = requested
         }
 
         func needsLayout(in view: View) -> Bool {
             let next = marker.offset(at: position, selected: selected, view: view, fallback: fallback)
             // Crossing the visibility boundary alone no longer moves a unit.
             // Compare rendered locations so tiny pinches do not rebuild every army.
-            let error = ((next ?? fallback) - (offset ?? fallback)) * (selected ? view.icon * 1.3 : view.icon)
+            // Local contact corrections are already part of the submitted
+            // frame. Compare only the camera-dependent part to avoid redraws.
+            let error = ((next ?? fallback) - (requested ?? fallback)) * (selected ? view.icon * 1.3 : view.icon)
             return abs(error.x) > 1 || abs(error.y) > 1
         }
     }
@@ -111,6 +118,11 @@ struct SiegeMarker: Equatable {
     /// Metal quad, its badge, box selection and tap target. No map snapping.
     func offset(at position: SIMD2<Float>, selected: Bool, view: View,
                 fallback: SIMD2<Float> = .zero) -> SIMD2<Float>? {
+        placement(at: position, selected: selected, view: view, fallback: fallback)?.offset
+    }
+
+    private func placement(at position: SIMD2<Float>, selected: Bool, view: View,
+                           fallback: SIMD2<Float>) -> (offset: SIMD2<Float>, blend: Float)? {
         let icon = view.icon
         let width = Float(view.viewport.width), height = Float(view.viewport.height)
         guard icon.isFinite, icon > 0, width.isFinite, height.isFinite, width > 1, height > 1,
@@ -148,8 +160,9 @@ struct SiegeMarker: Equatable {
         let radial = (reach - distanceSquared.squareRoot()) / (reach * 0.6)
         let t = min(1, min(radial, room / (icon * 1.4)))
         let targetShift = (slot - fromCity) / size
-        if t >= 1 { return targetShift }
-        return fallback + (targetShift - fallback) * (t * t * (3 - 2 * t))
+        if t >= 1 { return (targetShift, 1) }
+        let blend = t * t * (3 - 2 * t)
+        return (fallback + (targetShift - fallback) * blend, blend)
     }
 }
 
@@ -165,6 +178,10 @@ struct ContactMarkerLayout {
         let size: Float
         var anchor = Point.zero
         var point = Point.zero
+        var preferred = Point.zero
+        var projection: Int?
+        var mobility: Float = 1
+        var correctionWeight: Float = 1
     }
     private var members = [Member]()
     private var lens: MapCamera?
@@ -177,6 +194,15 @@ struct ContactMarkerLayout {
         let spacing: Float, weight: Float
     }
     private var neighbors = [Contact]()
+    private var projectionIndex = [Int: Int]()
+    private var shared = false
+    private var iconWidth: Float = 0
+
+    // Reserve the outline of one selected regiment on either side of a
+    // pair, so choosing a different army doesn't shuffle its neighbours.
+    private func spacing(_ i: Int, _ j: Int) -> Float {
+        members[i].size > 1 && members[j].size > 1 ? 1.31 : 1.16
+    }
 
     // Preserve the established spiral only within one shared anchor. Work
     // at local zero so another army or a camera gesture cannot change it.
@@ -186,7 +212,7 @@ struct ContactMarkerLayout {
             for i in group {
                 for j in (i + 1)..<min(group.upperBound, i + 25) {
                     let d = members[j].point - members[i].point
-                    let spacing = (members[i].size + members[j].size) * 0.56
+                    let spacing = spacing(i, j)
                     let distance2 = d.x * d.x + d.y * d.y
                     guard distance2 < spacing * spacing - 0.0001 else { continue }
                     let distance = distance2.squareRoot()
@@ -205,7 +231,7 @@ struct ContactMarkerLayout {
     // Bin the screen axis mostly perpendicular to the world-X sweep. Merge
     // the three row lists in original order, so crossing a bucket edge during
     // a pinch or turn never changes the order of the collision corrections.
-    private mutating func separateRows(camera: MapCamera, icon: Float) {
+    private mutating func separateRows(camera: MapCamera, projected: Bool) {
         let count = members.count
         if links.count < count {
             links = [Int](repeating: 0, count: max(count, links.count * 2))
@@ -213,11 +239,13 @@ struct ContactMarkerLayout {
         for i in heads.indices { heads[i] = count }
         neighbors.removeAll(keepingCapacity: true)
         let vertical = abs(camera.basis.x) >= abs(camera.basis.y)
-        // Even two selected icons need only 1.456 diameters. Fade the
-        // remaining clearance before a pair crosses the edge of the search.
-        let radius: Float = 1.6
+        // After city projection, a field unit may be beside an outer
+        // flank. Widen both searches, keeping each neighbour list bounded.
+        let radius: Float = projected ? 2.1 : 1.6
         let mask = heads.count - 1
-        let reach = 13 * icon / Float(camera.scale)
+        let reach = (projected ? 32 : 13) * iconWidth / Float(camera.scale)
+        let maxPairs = projected ? 24 : 12
+        var crowded = false
         func row(_ p: Point) -> Int {
             let band = ((vertical ? p.y : p.x) / radius).rounded(.down)
             return Int(max(-1_000_000, min(1_000_000, band))) & mask
@@ -225,33 +253,42 @@ struct ContactMarkerLayout {
         var end = count
         while end > 0 {
             var start = end - 1
-            let world = members[start].world
-            while start > 0 && members[start - 1].world == world { start -= 1 }
-            if end - start > 1 { separateShared(start..<end) }
-            let projected = camera.screenDelta(Double(world.x), Double(world.y))
-            let anchor = Point(Float(projected.x), Float(projected.y)) / icon
+            if !projected {
+                let world = members[start].world
+                while start > 0 && members[start - 1].world == world { start -= 1 }
+                if end - start > 1 {
+                    shared = true
+                    separateShared(start..<end)
+                }
+                let delta = camera.screenDelta(Double(world.x), Double(world.y))
+                let anchor = Point(Float(delta.x), Float(delta.y)) / iconWidth
+                for i in start..<end {
+                    members[i].anchor = anchor
+                    members[i].point += anchor
+                    members[i].preferred = members[i].point
+                }
+            }
             for i in (start..<end).reversed() {
-                members[i].anchor = anchor
-                members[i].point += anchor
                 let p = members[i].point
                 let r = row(p)
                 var a = heads[(r - 1) & mask], b = heads[r], c = heads[(r + 1) & mask]
                 let first = neighbors.count
-                while neighbors.count - first < 12 {
+                while neighbors.count - first < maxPairs {
                     let j = min(a, b, c)
                     guard j < count, members[j].world.x - members[i].world.x <= reach else { break }
                     if j == a { a = links[j] }
                     else if j == b { b = links[j] }
                     else { c = links[j] }
+                    if projected && members[i].mobility + members[j].mobility < 0.0001 { continue }
                     let d = members[j].point - p
                     let distance2 = d.x * d.x + d.y * d.y
                     guard distance2 < radius * radius else { continue }
                     let length = distance2.squareRoot()
-                    let left = members[i], right = members[j]
-                    let raw = right.anchor - left.anchor
-                    let norm = (raw.x * raw.x + raw.y * raw.y).squareRoot()
+                    let raw = projected ? d : members[j].anchor - members[i].anchor
+                    let norm = projected ? length : (raw.x * raw.x + raw.y * raw.y).squareRoot()
                     let axis = norm > 0.0001 ? raw / norm : Point(1, 0)
-                    let spacing = (left.size + right.size) * 0.56
+                    let spacing = spacing(i, j)
+                    if length < spacing - 0.001 { crowded = true }
                     let weight = min(1, (radius - length) / (radius - spacing))
                     neighbors.append(Contact(i: i, j: j, axis: axis, spacing: spacing, weight: weight))
                 }
@@ -267,15 +304,17 @@ struct ContactMarkerLayout {
         }
         // Recomputing the direction after every push can swap two ranks
         // under a tiny zoom change. Keep the original axis for all sweeps.
-        for _ in 0..<4 {
+        guard !projected || crowded else { return }
+        for _ in 0..<(projected ? 12 : 4) {
             var moved = false
             for pair in neighbors {
                 let d = members[pair.j].point - members[pair.i].point
                 let gap = pair.spacing - (d.x * pair.axis.x + d.y * pair.axis.y)
                 guard gap > 0.0001 else { continue }
-                let shift = pair.axis * (gap * 0.5 * pair.weight)
-                members[pair.i].point -= shift
-                members[pair.j].point += shift
+                let a = members[pair.i].mobility, b = members[pair.j].mobility
+                let shift = pair.axis * (gap * pair.weight / max(0.25, a + b))
+                members[pair.i].point -= shift * a
+                members[pair.j].point += shift * b
                 moved = true
             }
             if !moved { break }
@@ -285,6 +324,7 @@ struct ContactMarkerLayout {
     mutating func begin() {
         members.removeAll(keepingCapacity: true)
         lens = nil
+        shared = false
     }
 
     mutating func add(index: Int, key: String, position: SIMD2<Float>, selected: Bool) {
@@ -313,15 +353,57 @@ struct ContactMarkerLayout {
             return $0.key < $1.key
         }
         for i in members.indices {
-            members[i].point = offsets[members[i].index] * members[i].size
+            members[i].point = offsets[members[i].index]
         }
-        separateRows(camera: camera, icon: icon)
+        iconWidth = icon
+        separateRows(camera: camera, projected: false)
         for m in members {
-            let d = m.point - (m.anchor + offsets[m.index] * m.size)
+            let d = m.point - (m.anchor + offsets[m.index])
             let length2 = d.x * d.x + d.y * d.y
-            guard length2 > 0 else { continue }
             let limit: Float = length2 > 4 ? 2 / length2.squareRoot() : 1
-            offsets[m.index] += d * (weight * limit / m.size)
+            let base = offsets[m.index]
+            offsets[m.index] = base + ((base + d * limit) / m.size - base) * weight
+        }
+    }
+
+    /// Check the *final* positions together. A gate slot can land on a
+    /// field army, and the limited first pass can leave gaps in a dense row
+    /// smaller than a token. Fully established siege slots own their lane.
+    mutating func settle(offsets: inout [SIMD2<Float>], sieges: [Int], projections: inout [SiegeMarker.Projection]) {
+        guard let lens, lens.scale > 2.2, members.count > 1,
+              shared || !neighbors.isEmpty || !sieges.isEmpty else { return }
+        projectionIndex.removeAll(keepingCapacity: true)
+        for (p, index) in sieges.enumerated() where p < projections.count {
+            projectionIndex[index] = p
+        }
+        var free = false
+        for i in members.indices {
+            let index = members[i].index
+            let target = members[i].anchor + offsets[index] * members[i].size
+            // When the first pass has already pushed an army far from its
+            // normal slot, taper any further movement instead of magnifying
+            // a small pinch into another full column shift.
+            let previous = members[i].point - members[i].preferred
+            let moved2 = previous.x * previous.x + previous.y * previous.y
+            members[i].correctionWeight = 1 / max(1, moved2)
+            members[i].preferred = target
+            members[i].point = target
+            let p = projectionIndex[index]
+            members[i].projection = p
+            members[i].mobility = p.map { projections[$0].mobility } ?? 1
+            if members[i].mobility > 0 { free = true }
+        }
+        guard free else { return }
+        separateRows(camera: lens, projected: true)
+        let t = Float(min(1, lens.scale - 2.2))
+        let weight = t * t * (3 - 2 * t)
+        for member in members where member.mobility > 0 {
+            let d = member.point - member.preferred
+            let len2 = d.x * d.x + d.y * d.y
+            guard len2 > 0 else { continue }
+            let limit: Float = len2 > 2.25 ? 1.5 / len2.squareRoot() : 1
+            offsets[member.index] += d * (weight * limit * member.correctionWeight / member.size)
+            if let p = member.projection { projections[p].offset = offsets[member.index] }
         }
     }
 }

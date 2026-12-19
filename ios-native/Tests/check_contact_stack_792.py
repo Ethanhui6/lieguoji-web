@@ -306,11 +306,89 @@ for group in [rows, packed] {
     print("PASS", group.count, "units, 601 pinch and turn frames, maximum correction step (pt)", peak)
 }
 
-for n in [4, 24, 216, 1000] {
+// Measured centres from 812/20e-city at 3x. These are displayed
+// coordinates, not reconstructed simulation positions or a saved game.
+let cityLens = MapCamera(centerX: 1367.70666503906, centerY: 499.563323974609, scale: 5.5)
+let centers812: [(Double, Double)] = [
+    (553, 1164), (504, 1305), (530.5, 1306), (568, 1344), (532, 1393), (580, 1382),
+    (604, 1425), (598, 1245), (689, 1241), (721, 1283), (700, 1328), (690, 1382)
+]
+let city812 = Point(Float(cityLens.centerX), Float(cityLens.centerY))
+let field812 = centers812.enumerated().map { i, pixel -> ArmySprite in
+    let p = cityLens.toWorld(x: pixel.0 / 3, y: pixel.1 / 3, viewport: (402, 874))
+    var u = unit(i, 603, 1311)
+    u.x = Float(p.x); u.y = Float(p.y); u.nation = i < 7 ? 1 : 2
+    return u
+}
+scene.camera = cityLens
+_ = scene.layout(field812)
+for i in field812.indices { scene.lastEvaluatedSprites[i].spread = .zero }
+let screen812 = Tour.cityContactAudit(scene)
+precondition(screen812["pairsUnderOneIcon"] as? Int == 11)
+precondition(abs((screen812["minCenterDistanceInIcons"] as! Double) - 0.328) < 0.001)
+var mixed812 = field812
+for i in [0, 1, 2, 3, 4, 6] {
+    mixed812[i].siege = SiegeMarker(city: city812, attacking: i > 2, rank: i % 3)
+}
+var worstSelection: Float = 0
+for (kind, formation) in [("field", field812), ("mixed gate and field", mixed812)] {
+    var previous = [Point]()
+    var weakest = Double.infinity
+    var stepPeak: Float = 0
+    for step in 0...1000 {
+        scene.camera = MapCamera(centerX: cityLens.centerX, centerY: cityLens.centerY,
+                                 scale: 4.5 + Double(step) * 0.005)
+            .oriented(heading: Double(step) * 0.0025, pitch: 0.46)
+        _ = scene.layout(formation)
+        let submitted = scene.centers()
+        for i in previous.indices {
+            let d = submitted[i] - previous[i]
+            stepPeak = max(stepPeak, hypot(d.x, d.y))
+        }
+        previous = submitted
+        weakest = min(weakest, Double(minimum(submitted)) / scene.mapIconPoints)
+        if step % 25 != 0 { continue }
+        checkHits()
+        var selected = formation
+        selected[(step / 25) % selected.count].selected = true
+        _ = scene.layout(selected)
+        checkHits()
+        for (i, point) in scene.centers().enumerated() {
+            let d = point - submitted[i]
+            worstSelection = max(worstSelection, hypot(d.x, d.y))
+        }
+    }
+    scene.camera = cityLens
+    _ = scene.layout(formation)
+    let result = Tour.cityContactAudit(scene)
+    precondition(result["pairsUnderOneIcon"] as? Int == 0 && result["nearestHitMatches"] as? Int == 12)
+    precondition(weakest >= 1 && stepPeak < 2 && worstSelection < 0.001)
+    print("PASS 812/20e", kind, "gap at 5.5x", result["minCenterDistanceInIcons"]!,
+          "1001 pinch/turn frames min gap", weakest, "max step / selection pt", stepPeak, worstSelection)
+}
+for count in [13, 18, 24, 32, 216] {
+    let army = (0..<count).map { i -> ArmySprite in
+        var u = unit(i, 603, 1311)
+        u.x = city812.x; u.y = city812.y; u.nation = 0
+        u.siege = SiegeMarker(city: city812, attacking: false, rank: i)
+        return u
+    }
+    _ = scene.layout(army)
+    checkHits()
+    let pts = scene.centers()
+    let gap = Double(minimum(pts)) / scene.mapIconPoints
+    if count <= 32 { precondition(gap >= 1.15) }
+    _ = scene.layout(army.reversed())
+    precondition(Array(scene.centers().reversed()) == pts)
+    print("PASS", count, "defenders, taps, boxes, order, min centre gap", gap)
+}
+
+for (n, gap) in [(4, 2.2), (24, 2.2), (216, 2.2), (1000, 2.2), (1000, 30.0)] {
     let names = (0..<n).map { "army-\($0)" }
-    let positions = (0..<n).map { Point(Float($0 % 12) * 2.2, Float($0 / 12) * 2.2) }
+    let positions = (0..<n).map { Point(Float($0 % 12) * Float(gap), Float($0 / 12) * Float(gap)) }
     var corrections = [Point](repeating: .zero, count: n)
     var times = [Double](), checksum: Float = 0
+    var none = [SiegeMarker.Projection]()
     for sample in 0..<501 {
         let start = DispatchTime.now().uptimeNanoseconds
         solver.begin()
@@ -319,13 +397,15 @@ for n in [4, 24, 216, 1000] {
             solver.add(index: i, key: names[i], position: positions[i], selected: false)
         }
         solver.resolve(camera: lens, icon: 27, offsets: &corrections)
+        solver.settle(offsets: &corrections, sieges: [], projections: &none)
         let duration = Double(DispatchTime.now().uptimeNanoseconds - start) / 1e6
         checksum += corrections[sample % n].x
         if sample > 0 { times.append(duration) }
     }
     times.sort()
     precondition(checksum.isFinite)
-    print("CPU marker pass only", n, "contacts, median / P95 ms", times[249], times[474], "checksum", checksum)
+    if gap > 20 { precondition(corrections.allSatisfy { $0 == .zero }) }
+    print("CPU marker pass only", n, "contacts, map gap", gap, "median / P95 ms", times[249], times[474], "checksum", checksum)
 }
 """
 

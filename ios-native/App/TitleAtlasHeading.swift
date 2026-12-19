@@ -19,6 +19,7 @@ struct TitleAtlasHeading: View {
     private let subtitleSize: CGFloat = 15
     private let dateSize: CGFloat = 14
 
+
     init(motto: String, saveTitle: String? = nil, saveDate: String? = nil, compact: Bool = false,
          miniature: CGImage? = nil) {
         self.motto = motto
@@ -42,16 +43,26 @@ struct TitleAtlasHeading: View {
         return compact ? compactTitleSize : regularTitleSize
     }
     private var titleTracking: CGFloat { isCompact ? 3 : 6 }
-    private var titleLineLimit: Int { dynamicTypeSize.isAccessibilitySize ? 5 : (isLandscape ? 2 : 3) }
+    private var titleLineLimit: Int? { dynamicTypeSize.isAccessibilitySize ? nil : (isLandscape ? 2 : 3) }
+    private var dateLineLimit: Int? { dynamicTypeSize.isAccessibilitySize ? nil : 2 }
 
     var body: some View {
         HStack(spacing: isCompact ? 10 : 14) {
             if let miniature, !dynamicTypeSize.isAccessibilitySize {
-                Image(decorative: miniature, scale: 1)
-                    .resizable().scaledToFit()
-                    .frame(width: isCompact ? 66 : 86)
-                    .overlay(Rectangle().stroke(Theme.hairline, lineWidth: 1))
-                    .accessibilityHidden(true)
+                VStack(spacing: isCompact ? 2 : 3) {
+                    Image(decorative: miniature, scale: 1)
+                        .resizable().scaledToFit()
+                        .frame(width: isCompact ? 66 : 86)
+                        .overlay(Rectangle().stroke(Theme.hairline, lineWidth: 1))
+                    Text("地形缩览")
+                        .font(Theme.caption)
+                        .foregroundStyle(Theme.ink2)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("存档地形缩览")
+                .accessibilityAddTraits(.isImage)
             }
             if useHorizontalLandscape {
                 landscapeBody
@@ -191,7 +202,7 @@ struct TitleAtlasHeading: View {
         size: CGFloat,
         color: S,
         alignment: TextAlignment,
-        maxLines: Int = 3,
+        maxLines: Int? = 3,
         singleLine: Bool = false
     ) -> some View {
         Text(text)
@@ -208,7 +219,7 @@ struct TitleAtlasHeading: View {
             .monospacedDigit()
             .foregroundStyle(Theme.tealInk)
             .multilineTextAlignment(alignment)
-            .lineLimit(singleLine ? 1 : 2)
+            .lineLimit(singleLine ? 1 : dateLineLimit)
             .fixedSize(horizontal: singleLine, vertical: true)
     }
 

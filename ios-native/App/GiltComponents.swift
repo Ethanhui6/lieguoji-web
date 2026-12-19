@@ -109,22 +109,19 @@ struct GiltHudStrip<Content: View>: View {
             .padding(.horizontal, padH)
             .padding(.vertical, padV)
             .background {
-                ZStack {
-                    shape.fill(.ultraThinMaterial)
-                    shape.fill(GiltTokens.Palette.hudSurface)
-                }
+                shape.fill(GiltTokens.Palette.hudSurface)
             }
             .overlay(
                 shape.strokeBorder(
                     giltBorder ? GiltTokens.Palette.selectedGlassRim : GiltTokens.Palette.cardTopRim,
-                    lineWidth: GiltTokens.Space.hairline
+                    lineWidth: 0.75
                 )
                 .allowsHitTesting(false)
             )
             .shadow(
-                color: colorScheme == .dark ? Color.clear : GiltTokens.Palette.shadowLift,
-                radius: colorScheme == .dark ? 0 : 10,
-                y: colorScheme == .dark ? 0 : 4
+                color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.22) : GiltTokens.Palette.shadowLift.opacity(0.75),
+                radius: colorScheme == .dark ? 4 : 5,
+                y: colorScheme == .dark ? 1.5 : 2
             )
     }
 }
@@ -649,10 +646,10 @@ struct BrassCapsuleCTA: View {
                         .minimumScaleFactor(0.84)
                     if let subtitle, !subtitle.isEmpty {
                         Text(subtitle)
-                            .font(GiltTokens.Typography.sans(10.8))
-                            .opacity(0.74)
+                            .font(GiltTokens.Typography.sans(11.5))
+                            .opacity(0.78)
                             .lineLimit(1)
-                            .minimumScaleFactor(0.8)
+                            .minimumScaleFactor(0.82)
                     }
                 }
             }
@@ -679,7 +676,7 @@ struct BrassCapsuleCTA: View {
                     )
                     .allowsHitTesting(false)
             )
-            .shadow(color: disabled ? Color.clear : GiltTokens.Palette.amber.opacity(0.22), radius: 14, y: 5)
+            .shadow(color: disabled ? Color.clear : GiltTokens.Palette.amber.opacity(0.18), radius: 8, y: 3)
         }
         .buttonStyle(.giltPrimary)
         .disabled(disabled)
@@ -775,26 +772,24 @@ struct BrassDynamicPillToast: View {
         .padding(.vertical, 10)
         .background {
             ZStack {
-                shape.fill(.ultraThinMaterial)
                 shape.fill(GiltTokens.Palette.hudSurface)
                 LinearGradient(
-                    colors: [accent.opacity(0.15), Color.clear],
+                    colors: [accent.opacity(0.14), Color.clear],
                     startPoint: .leading,
                     endPoint: UnitPoint(x: 0.48, y: 0.5)
                 )
                 .clipShape(shape)
                 LinearGradient(
-                    colors: [GiltTokens.Palette.hudHighlight.opacity(0.24), Color.clear],
+                    colors: [GiltTokens.Palette.hudHighlight.opacity(0.16), Color.clear],
                     startPoint: .top,
-                    endPoint: UnitPoint(x: 0.5, y: 0.55)
+                    endPoint: UnitPoint(x: 0.5, y: 0.48)
                 )
                 .clipShape(shape)
             }
-            .shadow(color: GiltTokens.Palette.shadowLift.opacity(0.65), radius: 3, y: 1)
-            .shadow(color: GiltTokens.Palette.shadowLift, radius: 13, y: 5)
+            .shadow(color: GiltTokens.Palette.shadowLift.opacity(0.75), radius: 5, y: 2)
         }
         .overlay(
-            shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.85)
+            shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.75)
                 .allowsHitTesting(false)
         )
         .scaleEffect(shown || reduceMotion ? 1.0 : 0.90)

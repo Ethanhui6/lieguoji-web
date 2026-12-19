@@ -75,7 +75,7 @@ struct InkDotMatrixLoader: View {
     var tint: Color = Theme.ink
 
     var body: some View {
-        TimelineView(.animation(minimumInterval: reduceMotion ? 0.6 : 1.0 / 120.0, paused: reduceMotion)) { ctx in
+        TimelineView(.animation(minimumInterval: reduceMotion ? 0.6 : 1.0 / 30.0, paused: reduceMotion)) { ctx in
             let t = reduceMotion ? 0.0 : ctx.date.timeIntervalSinceReferenceDate
             Canvas { g, sz in
                 let n = max(4, gridSize)

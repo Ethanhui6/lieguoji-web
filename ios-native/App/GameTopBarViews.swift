@@ -36,11 +36,13 @@ struct GameMapNotice: ViewModifier {
             }
             .task(id: Request(frame: anchor, serial: serial, army: controller.selectedArmy, fleet: controller.selectedFleet)) {
                 guard !anchor.isEmpty else { return }
-                // Let the incoming projection and the dock's height reach the same
-                // frame. A pan can still be coasting after its recognizer ends.
-                try? await Task.sleep(nanoseconds: 32_000_000)
+                let firstPlacement = (placedIn == nil)
+                // 首帧立即落位避免 32ms 后突跳；仅在后续手势拖动/重排时做微延迟等惯性减速。
+                if !firstPlacement {
+                    try? await Task.sleep(nanoseconds: 32_000_000)
+                }
                 while !Task.isCancelled && controller.isInteracting {
-                    try? await Task.sleep(nanoseconds: 100_000_000)
+                    try? await Task.sleep(nanoseconds: 80_000_000)
                 }
                 guard !Task.isCancelled, let renderer = controller.renderer?() else { return }
                 let vp = renderer.lastViewportSize
@@ -59,7 +61,13 @@ struct GameMapNotice: ViewModifier {
                     },
                     route: controller.route, previous: shift, positioned: placedIn == vp)
                 if placedIn != vp { placedIn = vp }
-                if next != shift { shift = next }
+                if next != shift {
+                    if firstPlacement {
+                        shift = next
+                    } else {
+                        withAnimation(GiltMotion.popover) { shift = next }
+                    }
+                }
                 if kind == .dock && controller.labelHUD.dockLift != -next.height {
                     controller.labelHUD.dockLift = -next.height
                     Self.refresh(controller)

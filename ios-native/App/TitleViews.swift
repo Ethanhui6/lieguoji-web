@@ -419,16 +419,17 @@ struct TitleView: View {
             // Reserve room for the real save title and date before the
             // asynchronous preview arrives. Keep the continue button steady.
             let hasSave = model.hasSave
-            let resumeSpace: CGFloat = (hasSave || model.titleSavePending) ? 56 : 0
-            let mapHeight = spread ? 12 : max(24, min(210, size.height * (titleTypeSize.isAccessibilitySize ? 0.12 : 0.23)) - resumeSpace)
+            let resumeSpace: CGFloat = (hasSave || model.titleSavePending) ? 44 : 0
+            let mapHeight = spread ? 12 : max(28, min(248, size.height * (titleTypeSize.isAccessibilitySize ? 0.14 : 0.28)) - resumeSpace)
             ZStack {
                 LinearGradient(
                     stops: [
-                        .init(color: GiltTokens.Palette.canvas.opacity(spread ? 0.06 : 0.62), location: 0),
-                        .init(color: Color.clear, location: spread ? 0.30 : 0.12),
-                        .init(color: Color.clear, location: spread ? 0.39 : 0.32),
-                        .init(color: GiltTokens.Palette.canvas.opacity(0.84), location: spread ? 0.56 : 0.59),
-                        .init(color: GiltTokens.Palette.canvas, location: spread ? 0.72 : 0.76)
+                        .init(color: GiltTokens.Palette.canvas.opacity(spread ? 0.04 : 0.36), location: 0),
+                        .init(color: Color.clear, location: spread ? 0.28 : 0.10),
+                        .init(color: Color.clear, location: spread ? 0.42 : 0.46),
+                        .init(color: GiltTokens.Palette.canvas.opacity(0.76), location: spread ? 0.60 : 0.74),
+                        .init(color: GiltTokens.Palette.canvas.opacity(0.94), location: spread ? 0.78 : 0.92),
+                        .init(color: GiltTokens.Palette.canvas.opacity(0.98), location: 1.0)
                     ],
                     startPoint: spread ? .leading : .top, endPoint: spread ? .trailing : .bottom
                 )
@@ -508,7 +509,7 @@ struct TitleView: View {
 
             Spacer(minLength: mapHeight)
 
-            VStack(spacing: compact ? 10 : 13) {
+            VStack(spacing: compact ? 8 : 10) {
                 HotpatchSyncBanner(platform: platform, hotPack: hotPack)
 
                 TitleAtlasHeading(motto: motto, saveTitle: saved?.title,
@@ -517,11 +518,11 @@ struct TitleView: View {
 
                 Group {
                     if model.titleSavePending || hasSave {
-                        VStack(spacing: 9) {
+                        VStack(spacing: 8) {
                             BrassCapsuleCTA(
                                 title: model.titleSavePending ? "正在保存…" : "继续推演",
                                 glyph: .play,
-                                height: 52,
+                                height: 50,
                                 disabled: model.titleSavePending || model.launchStore.launchInFlight
                             ) {
                                 Task { await model.continueGame() }
@@ -538,7 +539,7 @@ struct TitleView: View {
                                         .foregroundStyle(GiltTokens.Palette.ink)
                                 }
                                 .frame(maxWidth: .infinity)
-                                .frame(height: 46)
+                                .frame(height: 44)
                                 .glass(Capsule())
                             }
                             .buttonStyle(.giltStandard)
@@ -547,7 +548,7 @@ struct TitleView: View {
                         BrassCapsuleCTA(
                             title: "开始新世界",
                             glyph: .play,
-                            height: 54,
+                            height: 52,
                             disabled: model.launchStore.launchInFlight
                         ) {
                             activeSheet = .create(.standard)
@@ -617,17 +618,16 @@ struct TitleView: View {
                             .monospacedDigit()
                             .lineLimit(1)
                     }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 6)
-                    .glass(Capsule())
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
                     .frame(maxWidth: .infinity, minHeight: GiltTokens.Space.minTouch)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.giltSubtle)
             }
             .padding(.horizontal, GiltTokens.Space.pageMargin)
-            .padding(.top, 12)
-            .padding(.bottom, 10)
+            .padding(.top, 8)
+            .padding(.bottom, 6)
             .frame(maxWidth: 520)
         }
     }
@@ -789,15 +789,15 @@ struct TitleView: View {
                                 .minimumScaleFactor(0.84)
                         }
                     }
-                    .padding(.horizontal, 11)
-                    .padding(.vertical, 11)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 9)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 }
             }
-            .background(GiltTokens.Palette.surfaceRaised)
+            .background(GiltTokens.Palette.surfaceRaised.opacity(0.95))
             .clipShape(shape)
-            .overlay(shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 1))
-            .shadow(color: GiltTokens.Palette.shadowSoft, radius: 6, y: 2)
+            .overlay(shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.75))
+            .shadow(color: GiltTokens.Palette.shadowSoft, radius: 4, y: 1.5)
             .contentShape(shape)
         }
         .buttonStyle(.giltStandard)

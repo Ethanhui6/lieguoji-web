@@ -120,10 +120,10 @@ enum GiltTokens {
         /// Solid actions need a dark ground in all themes for the fixed light ink.
         static let commandSurface = adaptive(light: (0.145, 0.314, 0.282, 1.0), dark: (0.205, 0.365, 0.325, 1.0), atlas: (0.055, 0.325, 0.290))
 
-        /// 舆图悬浮烟黑玄玻璃舱（叠加 `.ultraThinMaterial`）：微透舆图天光 + 顶部香槟拉丝高光边
-        static let hudSurface = adaptive(light: (0.984, 0.973, 0.949, 0.88), dark: (0.075, 0.078, 0.090, 0.78), atlas: (0.9529, 0.9843, 0.9765))
-        static let hudBorder = adaptive(light: (0.847, 0.812, 0.749, 0.95), dark: (0.267, 0.275, 0.302, 0.84), atlas: (0.5529, 0.749, 0.7059))
-        static let hudHighlight = adaptive(light: (1.0, 1.0, 1.0, 0.92), dark: (0.929, 0.808, 0.537, 0.30), atlas: (1.0, 1.0, 1.0))
+        /// 舆图悬浮玄石/暖宣单层光学浮面（去除实时多点毛玻璃重影，以高纯度半透石面+0.75pt香槟细边保持 120Hz 锐利清晰）
+        static let hudSurface = adaptive(light: (0.984, 0.973, 0.949, 0.94), dark: (0.071, 0.074, 0.084, 0.90), atlas: (0.9529, 0.9843, 0.9765))
+        static let hudBorder = adaptive(light: (0.847, 0.812, 0.749, 0.92), dark: (0.267, 0.275, 0.302, 0.90), atlas: (0.5529, 0.749, 0.7059))
+        static let hudHighlight = adaptive(light: (1.0, 1.0, 1.0, 0.92), dark: (0.929, 0.808, 0.537, 0.26), atlas: (1.0, 1.0, 1.0))
         static let obsidianMistEdge = adaptive(light: (0.788, 0.549, 0.133, 0.06), dark: (0.867, 0.706, 0.369, 0.10), atlas: (0.098, 0.4118, 0.3333))
 
         /// 锻打金属主按钮专用高光/暗部端色（保证三套主题全渐变区间配 `amberInk` 均 ≥ 5.47:1）
@@ -182,14 +182,14 @@ enum GiltTokens {
         }
 
         static func numeral(_ size: CGFloat) -> SwiftUI.Font {
-            .custom(fontName, size: max(11.5, size + 0.5))
+            .custom(fontName, size: max(12.0, size + 0.5))
         }
 
         /// Retain the old call-site name so the same face applies throughout older pages.
         static func sans(_ size: CGFloat) -> SwiftUI.Font { kai(size) }
 
         static func kai(_ size: CGFloat) -> SwiftUI.Font {
-            .custom(fontName, size: max(11.5, size + (size < 15 ? 0.8 : 0.3)))
+            .custom(fontName, size: max(12.0, size + (size < 15 ? 0.8 : 0.3)))
         }
 
         /// 权威字号角色
@@ -200,9 +200,9 @@ enum GiltTokens {
         static var navTitle: SwiftUI.Font { serif(18.5) }
         static var reading: SwiftUI.Font { sans(14.5) }
         static let body: SwiftUI.Font = sans(14.0)
-        static let label: SwiftUI.Font = kai(13.0)
-        static let meta: SwiftUI.Font = sans(11.8)
-        static let tab: SwiftUI.Font = kai(11.2)
+        static let label: SwiftUI.Font = kai(13.2)
+        static let meta: SwiftUI.Font = sans(12.2)
+        static let tab: SwiftUI.Font = kai(11.6)
     }
 
     // MARK: - 3. 统一苹果同心连续圆角体系（对齐历史网页 ios-polish.css 与 Apple HIG 28/24/20/18/14/12 + 全胶囊）

@@ -46,31 +46,22 @@ struct FolioPaper: View {
     private func glassSurface<S: InsettableShape>(_ shape: S) -> some View {
         let topSheen = LinearGradient(
             colors: [
-                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.14 : 0.36),
-                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.03 : 0.08),
+                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.08 : 0.22),
                 Color.clear
             ],
             startPoint: .top,
-            endPoint: UnitPoint(x: 0.5, y: 0.52)
+            endPoint: UnitPoint(x: 0.5, y: 0.44)
         )
         return ZStack {
-            shape.fill(.ultraThinMaterial)
             shape.fill(GiltTokens.Palette.hudSurface)
             shape.fill(topSheen)
-            shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: colorScheme == .dark ? 0.9 : 0.8)
-            shape.inset(by: 0.75).strokeBorder(GiltTokens.Palette.hudBorder.opacity(colorScheme == .dark ? 0.34 : 0.28), lineWidth: 0.45)
+            shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: colorScheme == .dark ? 0.75 : 0.7)
         }
         .shadow(
-            color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.32) : GiltTokens.Palette.shadowLift.opacity(0.65),
-            radius: 2.5,
+            color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.24) : GiltTokens.Palette.shadowLift.opacity(0.72),
+            radius: colorScheme == .dark ? 4 : 5,
             x: 0,
-            y: 1
-        )
-        .shadow(
-            color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.46) : GiltTokens.Palette.shadowLift.opacity(0.95),
-            radius: colorScheme == .dark ? 14 : 11,
-            x: 0,
-            y: colorScheme == .dark ? 6 : 4
+            y: colorScheme == .dark ? 1.5 : 2
         )
     }
 }
@@ -86,7 +77,7 @@ struct FolioSelection: View {
         let lens = Capsule(style: .continuous)
         let lensSheen = LinearGradient(
             colors: [
-                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.16 : 0.42),
+                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.12 : 0.30),
                 Color.clear
             ],
             startPoint: .top,
@@ -95,7 +86,7 @@ struct FolioSelection: View {
         ZStack {
             lens.fill(GiltTokens.Palette.mark)
             lens.fill(lensSheen)
-            lens.strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.75)
+            lens.strokeBorder(GiltTokens.Palette.selectedGlassRim, lineWidth: 0.67)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)

@@ -334,31 +334,28 @@ private struct ObsidianMistGlassModifier<S: InsettableShape>: ViewModifier {
     func body(content: Content) -> some View {
         let rim = LinearGradient(
             colors: colorScheme == .dark
-                ? [Theme.glassHighlight, Theme.cloudGlassStroke.opacity(0.45), Theme.cloudGlassStroke.opacity(0.8)]
+                ? [Theme.glassHighlight, Theme.cloudGlassStroke.opacity(0.55), Theme.cloudGlassStroke.opacity(0.85)]
                 : [Theme.glassHighlight, Theme.cloudGlassStroke],
             startPoint: .top,
             endPoint: .bottom
         )
         let sheen = LinearGradient(
             colors: [
-                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.12 : 0.30),
-                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.02 : 0.06),
+                GiltTokens.Palette.hudHighlight.opacity(colorScheme == .dark ? 0.08 : 0.22),
                 Color.clear
             ],
             startPoint: .top,
-            endPoint: UnitPoint(x: 0.5, y: 0.48)
+            endPoint: UnitPoint(x: 0.5, y: 0.44)
         )
         content
             .background {
                 ZStack {
-                    shape.fill(.ultraThinMaterial)
                     shape.fill(Theme.cloudGlass)
                     shape.fill(sheen)
                 }
-                .shadow(color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.30) : Theme.shadowLift.opacity(0.55), radius: 2.5, y: 1)
-                .shadow(color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.48) : Theme.shadowLift, radius: colorScheme == .dark ? 15 : 11, y: colorScheme == .dark ? 6 : 4)
+                .shadow(color: colorScheme == .dark ? GiltTokens.Palette.mapScrim.opacity(0.24) : Theme.shadowLift.opacity(0.72), radius: colorScheme == .dark ? 4 : 5, y: colorScheme == .dark ? 1.5 : 2)
             }
-            .overlay(shape.strokeBorder(rim, lineWidth: colorScheme == .dark ? 0.9 : 0.75).allowsHitTesting(false))
+            .overlay(shape.strokeBorder(rim, lineWidth: colorScheme == .dark ? 0.75 : 0.7).allowsHitTesting(false))
     }
 }
 
@@ -483,7 +480,7 @@ struct TabButton: View {
                 }
                 else if let icon { Image(uiImage: icon).resizable().interpolation(.high).scaledToFit().frame(width: compact ? 16 : 17.5, height: compact ? 16 : 17.5) }
                 else { InkIcon(glyph: GameActionLabel.glyph(for: symbol) ?? .edict, size: compact ? 16 : 17.5, weight: active ? 2.0 : 1.55, filled: active) }
-                Text(title).font(Theme.kai(compact ? 10.5 : 11.5)).lineLimit(1)
+                Text(title).font(Theme.kai(compact ? 11.4 : 11.8)).lineLimit(1).minimumScaleFactor(0.85)
             }
             .foregroundStyle(active ? Theme.tealInk : Theme.ink)
             .frame(maxWidth: flexible ? .infinity : (compact ? 44 : 50)).frame(height: compact ? 42 : 44)

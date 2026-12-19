@@ -3,73 +3,67 @@ import UIKit
 
 // MARK: - 1. Stringers 60fps 动效库权威物理弹簧曲线（实采自 stringers.io/motion/code/swiftui/*.swift）
 
-/// 全站唯一 SwiftUI 动效与物理弹簧定义（替代历史多代重复曲线，全部可打断、零拖尾、尊重无障碍降动效）。
+/// 全站唯一 SwiftUI 动效与物理弹簧定义（收敛为 5 档统一物理原语：微触/浮层/推进/抽屉/仪式，全站可打断、零乱晃、尊重降动效）。
 enum GiltMotion {
-    /// 按钮按下轻压缩（来源：`music-player-micro-controls` / `elastic-quantity-stepper`）
-    static let pressDown = Animation.easeOut(duration: 0.09)
-    static let readingRelease = Animation.easeOut(duration: 0.14)
-    static let readingChange = Animation.easeInOut(duration: 0.17)
-    /// 常规按钮松手弹簧回弹（来源：`shared-element-card-expand` / `contextual-quick-action-popover`）
-    static let pressSpring = Animation.spring(response: 0.24, dampingFraction: 0.72)
-    /// 主操作 / 落印按钮饱满回弹（来源：`music-player-micro-controls`）
-    static let primarySpring = Animation.spring(response: 0.34, dampingFraction: 0.64)
-    /// 书架行 / 列表行回弹（来源：`editorial-gallery-drawer`）
-    static let rowSpring = Animation.spring(response: 0.30, dampingFraction: 0.82)
+    // MARK: 五档权威物理原语
+    /// L1 · 微触反馈（按钮按压、开关、芯片、底栏滑块）
+    static let tap = Animation.spring(duration: 0.20, bounce: 0.12)
+    /// L2 · 浮层进出（图层盘、微操条、轮盘、天气条、轻提示）
+    static let popover = Animation.spring(duration: 0.28, bounce: 0.08)
+    /// L3 · 页面推进（抽屉内钻取、子页切换、Tab 切换）
+    static let navigate = Animation.spring(duration: 0.34, bounce: 0.0)
+    /// L4 · 抽屉与模态（抽屉档位吸附、历史事件、确认窗）
+    static let sheet = Animation.spring(duration: 0.38, bounce: 0.04)
+    /// L5 · 仪式显影（开屏退场、主题切肤、展卷交接、镜头落定）
+    static let ceremony = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.45)
 
-    /// 数量步进器弹性滚数与复位（来源：`elastic-quantity-stepper`）
-    static let stepperRoll = Animation.spring(response: 0.38, dampingFraction: 0.82)
-    static let stepperSettle = Animation.spring(response: 0.40, dampingFraction: 0.80)
+    // MARK: 语义兼容映射（全部收口至上述 5 档黄金物理原语）
+    static let pressDown = Animation.easeOut(duration: 0.08)
+    static let readingRelease = tap
+    static let readingChange = navigate
+    static let pressSpring = tap
+    static let primarySpring = Animation.spring(duration: 0.24, bounce: 0.14)
+    static let rowSpring = tap
 
-    /// 分段器 / 页签下划线与滑块弹簧（跟手微弹，快切不抽搐）
-    static let segmentSlide = Animation.spring(response: 0.34, dampingFraction: 0.80)
+    static let stepperRoll = popover
+    static let stepperSettle = popover
+    static let segmentSlide = tap
 
-    /// 多档位底部抽屉吸附与落稳（来源：`multi-detent-spring-sheet`）
-    static let sheetSnap = Animation.spring(response: 0.42, dampingFraction: 0.84)
-    static let sheetDrop = Animation.spring(response: 0.44, dampingFraction: 0.86)
+    static let sheetSnap = sheet
+    static let sheetDrop = sheet
 
-    /// 卡片展开 / 收起与页内子页转场（来源：`shared-element-card-expand`）
-    static let cardOpen = Animation.spring(response: 0.42, dampingFraction: 0.84)
-    static let cardClose = Animation.spring(response: 0.38, dampingFraction: 0.86)
-    static let pagePush = Animation.spring(response: 0.40, dampingFraction: 0.86)
+    static let cardOpen = navigate
+    static let cardClose = navigate
+    static let pagePush = navigate
 
-    /// 居中缩放模态弹窗（来源：`blur-scale-modal-dialog`）
-    static let modalPresent = Animation.spring(response: 0.52, dampingFraction: 0.68)
-    static let modalDismiss = Animation.smooth(duration: 0.36)
+    static let modalPresent = sheet
+    static let modalDismiss = Animation.easeOut(duration: 0.22)
 
-    /// 悬浮通知与史事灵动横幅（来源：`dynamic-pill-toast-notification`）
-    static let toastExpand = Animation.spring(response: 0.50, dampingFraction: 0.66)
-    static let toastCollapse = Animation.spring(response: 0.44, dampingFraction: 0.78)
-    static let toastTiltSettle = Animation.spring(response: 0.55, dampingFraction: 0.46)
+    static let toastExpand = popover
+    static let toastCollapse = Animation.easeOut(duration: 0.16)
+    static let toastTiltSettle = popover
 
-    /// 胶片显影开屏入场曲线（来源：`film-exposure-transition` 软 S 暗房显影）
-    static let exposureLift = Animation.timingCurve(0.22, 1.0, 0.36, 1.0, duration: 0.58)
-    static let exposureSettle = Animation.spring(response: 0.48, dampingFraction: 0.86)
+    static let exposureLift = ceremony
+    static let exposureSettle = sheet
 
-    /// 播放 / 暂停双形变与音控微交互（来源：`music-player-micro-controls`）
-    static let transportCrisp = Animation.spring(response: 0.36, dampingFraction: 0.84)
-    static let transportOpen = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    static let transportCrisp = tap
+    static let transportOpen = popover
 
-    /// 地图浮层 / 图层盘 / 微操指挥条（来源：`contextual-quick-action-popover`）
-    static let popoverOpen = Animation.spring(response: 0.36, dampingFraction: 0.80)
-    static let popoverClose = Animation.easeOut(duration: 0.13)
+    static let popoverOpen = popover
+    static let popoverClose = Animation.easeOut(duration: 0.14)
 
-    /// 侧滑快捷操作弹性行（来源：`swipe-to-action-spring-row`）
-    static let swipeSpring = Animation.spring(response: 0.36, dampingFraction: 0.80)
+    static let swipeSpring = popover
 
-    /// 8pt 刊印柱状图弹性生长（来源：`interactive-mini-bar-chart-morph`）
-    static let chartBar = Animation.spring(response: 0.58, dampingFraction: 0.64)
-    static let chartUI = Animation.spring(response: 0.46, dampingFraction: 0.80)
+    static let chartBar = sheet
+    static let chartUI = navigate
 
-    /// 长按蓄力按钮中途松手回弹（来源：`hold-to-confirm-fill-button`）
-    static let holdRebound = Animation.spring(response: 0.42, dampingFraction: 0.58)
+    static let holdRebound = popover
 
-    /// 六向径向轮盘绽放与扇区磁吸（来源：`aurora-radial-pie-menu`）
-    static let radialBloom = Animation.spring(response: 0.32, dampingFraction: 0.74)
-    static let radialSnap = Animation.spring(response: 0.22, dampingFraction: 0.78)
+    static let radialBloom = popover
+    static let radialSnap = tap
 
-    /// 纯色/透明度轻量渐变与镜头呼吸
     static let fade = Animation.easeOut(duration: 0.15)
-    static let breathe = Animation.spring(response: 0.48, dampingFraction: 0.88)
+    static let breathe = ceremony
 
     /// 阶梯入场延迟（最多 10 项封顶，防末项滞后）
     static func stagger(_ index: Int, step: Double = 0.024) -> Double {
@@ -206,12 +200,18 @@ private struct GiltSpringButtonBody: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var pressedScale: CGFloat {
-        if reading { return 1 }
+        if reading {
+            switch variant {
+            case .row: return 1.0
+            case .primary: return 0.968
+            case .standard, .subtle: return 0.984
+            }
+        }
         switch variant {
-        case .standard: return 0.965
-        case .primary:  return 0.942
+        case .standard: return 0.968
+        case .primary:  return 0.952
         case .row:      return 1.0
-        case .subtle:   return 0.967
+        case .subtle:   return 0.972
         }
     }
 
@@ -419,13 +419,12 @@ struct BrassGlareSweepModifier: ViewModifier {
                 .allowsHitTesting(false)
                 .task(id: active) {
                     guard active && !reduceMotion && !ShotTour.on else { return }
-                    while !Task.isCancelled {
-                        sweep = -0.65
-                        withAnimation(.timingCurve(0.32, 0.0, 0.22, 1.0, duration: 1.15)) {
-                            sweep = 1.25
-                        }
-                        let wait = max(1.6, period)
-                        try? await Task.sleep(nanoseconds: UInt64(wait * 1_000_000_000))
+                    // 首现轻扫一次即静默落定，告别闲置期 3.8 秒循环唤醒 GPU 合成器。
+                    try? await Task.sleep(nanoseconds: 380_000_000)
+                    guard !Task.isCancelled else { return }
+                    sweep = -0.65
+                    withAnimation(.timingCurve(0.32, 0.0, 0.22, 1.0, duration: 1.05)) {
+                        sweep = 1.25
                     }
                 }
             }

@@ -58,14 +58,14 @@ struct TitleAtlasHeading: View {
         .padding(.horizontal, isCompact ? 6 : 8)
         .padding(.vertical, isLandscape ? 4 : (compact ? 6 : 8))
         .background {
-            // 柔雾衬底随三主题自适应，让背景实时山河自然透出且大字始终清晰可读。
+            // 轻柔雾衬随三主题自适应，让实时舆图清晰透出且题名依然锐利易读。
             RadialGradient(
-                colors: [GiltTokens.Palette.canvas.opacity(0.78), GiltTokens.Palette.canvas.opacity(0)],
+                colors: [GiltTokens.Palette.canvas.opacity(0.56), GiltTokens.Palette.canvas.opacity(0)],
                 center: .center,
-                startRadius: 20,
-                endRadius: 230
+                startRadius: 16,
+                endRadius: 195
             )
-            .frame(width: 460, height: 340)
+            .frame(width: 400, height: 270)
             .allowsHitTesting(false)
         }
     }

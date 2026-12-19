@@ -135,12 +135,11 @@ struct HeraldBanner: View {
         .background {
             let bannerShape = RoundedRectangle(cornerRadius: corner, style: .continuous)
             ZStack {
-                bannerShape.fill(.ultraThinMaterial)
                 bannerShape.fill(GiltTokens.Palette.hudSurface)
                 LinearGradient(
-                    colors: [accent.opacity(0.18), Color.clear],
+                    colors: [accent.opacity(0.16), Color.clear],
                     startPoint: .leading,
-                    endPoint: UnitPoint(x: 0.58, y: 0.5)
+                    endPoint: UnitPoint(x: 0.56, y: 0.5)
                 )
                 .clipShape(bannerShape)
             }
@@ -153,10 +152,10 @@ struct HeraldBanner: View {
                         startPoint: .top,
                         endPoint: .bottom
                     ),
-                    lineWidth: 0.95
+                    lineWidth: 0.8
                 )
         )
-        .shadow(color: GiltTokens.Palette.mapScrim.opacity(0.42), radius: 16, y: 6)
+        .shadow(color: GiltTokens.Palette.mapScrim.opacity(0.28), radius: 6, y: 2.5)
         .padding(.horizontal, 16)
         .offset(y: min(0, dragY))
         .opacity(Double(max(0.25, 1 + min(0, dragY) / 52)))

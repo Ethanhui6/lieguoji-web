@@ -251,7 +251,7 @@ struct ProvinceSheet: View {
             .padding(.bottom, 16)
         }
         .interactiveDismissDisabled(saving)
-        .presentationDetents([.medium, .large])
+        .presentationDetents([.medium, .fraction(0.89)])
         .presentationBackground { MemorialPaper() }
         .presentationDragIndicator(.hidden)
         .presentationCornerRadius(Theme.Control.cornerSheet)
@@ -944,14 +944,14 @@ struct ProvinceSheet: View {
             .padding(.horizontal, 12).padding(.vertical, 10)
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: 92)
-            .background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+            .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous)
-                    .stroke(warn ? Theme.seal.opacity(0.45) : Theme.hairline, lineWidth: 0.85)
+                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                    .strokeBorder(warn ? Theme.seal.opacity(0.45) : GiltTokens.Palette.cardTopRim, lineWidth: 0.85)
             )
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Control.cornerChip, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
         }
-        .buttonStyle(PressStyle())
+        .buttonStyle(.giltStandard)
     }
 
     @ViewBuilder

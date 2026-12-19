@@ -103,7 +103,7 @@ struct StorageManagementView: View {
             Text(hotPack.statusMessage).font(Theme.caption).foregroundStyle(Theme.ink2)
         }
         if hotPack.updating && !removing {
-            ProgressView(value: hotPack.progress)
+            BrassPlaybackLine(progress: CGFloat(hotPack.progress))
             Button("暂停资源下载") { hotPack.cancelHotUpdate() }
                 .font(Theme.label).frame(minHeight: 44).buttonStyle(.giltSubtle)
         } else if section == .maps && !busy && !inGame {

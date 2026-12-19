@@ -1586,7 +1586,7 @@ struct EditorView: View {
         ZStack {
             if !editor.ready {
                 HStack(spacing: 8) {
-                    ProgressView().controlSize(.small).tint(Theme.tealInk)
+                    InkDotMatrixLoader(gridSize: 4, side: 16, tint: Theme.tealInk)
                     Text("正在勘绘山河画布…").font(Theme.label).foregroundStyle(Theme.ink)
                 }
                 .padding(.horizontal, 16)

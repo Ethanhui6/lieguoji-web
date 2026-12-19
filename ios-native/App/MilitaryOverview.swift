@@ -1875,9 +1875,7 @@ private struct MilitaryDoctrineQuickCard: View {
                 .multilineTextAlignment(.leading)
                 Spacer(minLength: 0)
                 if pending {
-                    ProgressView()
-                        .controlSize(.mini)
-                        .tint(Theme.tealInk)
+                    InkDotMatrixLoader(gridSize: 4, side: 14, tint: Theme.tealInk)
                 } else if on {
                     Circle().fill(Theme.teal).frame(width: 4.5, height: 4.5)
                 }

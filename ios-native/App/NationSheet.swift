@@ -3685,6 +3685,7 @@ struct NationSheet: View {
             .presentationDetents([.medium, .fraction(0.89)])
             .presentationCornerRadius(Theme.Control.cornerSheet)
             .presentationBackground { MemorialPaper() }
+            .presentationDragIndicator(.hidden)
         }
     }
 

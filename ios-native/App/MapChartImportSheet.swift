@@ -432,8 +432,8 @@ struct MapChartImportSheet: View {
                                     }
                                 }
                         } else {
-                            HStack(spacing: 6) {
-                                ProgressView().controlSize(.mini).tint(Theme.paperLight)
+                            HStack(spacing: 7) {
+                                InkDotMatrixLoader(gridSize: 4, side: 14, tint: Theme.onAccent)
                                 Text("铺宣绘制导入版图…").font(Theme.caption).foregroundStyle(Theme.onAccent)
                             }
                         }

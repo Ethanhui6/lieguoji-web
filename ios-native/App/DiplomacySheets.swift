@@ -357,6 +357,7 @@ struct DiplomacySheet: View {
                 .presentationDetents([.medium, .fraction(0.89)])
                 .presentationBackground { MemorialPaper() }
                 .presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationDragIndicator(.hidden)
             }
             .onReceive(NotificationCenter.default.publisher(for: ShotTour.inspectEnvoy)) { event in
                 guard ShotTour.on, event.object as? GameModel === model, tab == "board",
@@ -379,6 +380,7 @@ struct DiplomacySheet: View {
                 .presentationDetents([.medium, .fraction(0.89)])
                 .presentationBackground { MemorialPaper() }
                 .presentationCornerRadius(Theme.Control.cornerSheet)
+                .presentationDragIndicator(.hidden)
             }
             .sheet(item: $pickingRole) { role in
                 nationPickerSheet(role: role, map: map, state: state, alive: alive, pair: pair)

@@ -1855,7 +1855,8 @@ struct NewWorldSheet: View {
             .buttonStyle(.giltStandard)
             .accessibilityHint("复制完整地图种子")
             if refiningExact {
-                ProgressView().controlSize(.mini).tint(Theme.tealInk).accessibilityLabel("精绘国界")
+                InkDotMatrixLoader(gridSize: 4, side: 14, tint: Theme.tealInk)
+                    .accessibilityLabel("精绘国界")
             }
             HStack(spacing: 0) {
                 ForEach(PreviewTab.allCases) { tab in
@@ -2058,8 +2059,13 @@ private struct InlineAtlasViewport: View {
                         .scaleEffect(scale).offset(pan)
                         .id(ObjectIdentifier(image)).transition(.opacity)
                 } else if busy {
-                    ProgressView("勘绘中").tint(Theme.tealInk).font(Theme.kai(13))
-                        .padding(10).background(Theme.folioSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                    VStack(spacing: 8) {
+                        InkDotMatrixLoader(gridSize: 6, side: 26, tint: Theme.tealInk)
+                        Text("勘绘中").font(Theme.kai(13)).foregroundStyle(Theme.ink2)
+                    }
+                    .padding(.horizontal, 14).padding(.vertical, 10)
+                    .background(GiltTokens.Palette.hudSurface, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
+                    .overlay(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous).strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.75))
                 }
             }
             .frame(width: box.width, height: box.height)

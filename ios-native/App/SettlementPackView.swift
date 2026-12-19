@@ -89,30 +89,37 @@ struct SettlementPackView: View {
     @State private var candidate: SettlementEdition?
     private func size(_ bytes: Int) -> String { ByteCountFormatter.string(fromByteCount:Int64(bytes),countStyle:.file) }
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment:.leading,spacing:16) {
-                    Text("城镇精绘").font(Theme.serif(24)).foregroundStyle(Theme.ink)
-                    Text("内置街巷和港口可离线游玩。选装后，近看能见到屋瓦接缝、檐边与窗楣。同一款建筑只需下载一次，所有剧本共用。")
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                SheetHeader(title: "城镇精绘", subtitle: "内置街巷与港口可离线游玩 · 按需选装", seal: "绘")
+                VStack(alignment: .leading, spacing: 12) {
+                    Text("选装后，近看能见到屋瓦接缝、檐边与窗楣。同一款建筑只需下载一次，所有剧本共用。")
                         .font(Theme.body).foregroundStyle(Theme.ink2)
+                        .fixedSize(horizontal: false, vertical: true)
                     if !downloads.notice.isEmpty {
                         Text(downloads.notice).font(Theme.body).foregroundStyle(Theme.tealInk)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     if SettlementEdition.catalog.isEmpty {
-                        Text("暂时无法读取精绘目录。基础城景不受影响。").font(Theme.body)
+                        Text("暂时无法读取精绘目录。基础城景不受影响。").font(Theme.body).foregroundStyle(Theme.ink2)
                     }
                     ForEach(SettlementEdition.catalog) { edition in
-                        Group2 { row(edition).padding(.vertical,12) }
+                        Group2 { row(edition).padding(14) }
                     }
                     Text("暂停的分片保留 7 天。只从行宫手动继续，跨版本校验不符时会重新获取对应分片。清理仅影响所选精绘，不动存档与地图。")
                         .font(Theme.caption).foregroundStyle(Theme.ink2)
-                }.padding(Theme.Layout.pageInset)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button { dismiss() } label: { SecondaryLabel(title: "完成", symbol: "checkmark") }
+                        .buttonStyle(.giltStandard)
+                }
+                .padding(.horizontal, Theme.Layout.pageInset)
             }
-            .background(Theme.paper)
-            .toolbar { ToolbarItem(placement:.confirmationAction) {
-                Button("完成") { dismiss() }.buttonStyle(.giltSubtle)
-            } }
+            .padding(.bottom, 24)
         }
+        .presentationDetents([.medium, .fraction(0.89)])
+        .presentationCornerRadius(Theme.Control.cornerSheet)
+        .presentationBackground { MemorialPaper() }
+        .presentationDragIndicator(.hidden)
         .task { await downloads.refresh() }
         .gameDialog(
             item: $candidate,
@@ -138,7 +145,7 @@ struct SettlementPackView: View {
             Text(e.name).font(Theme.serif(18)).foregroundStyle(Theme.ink)
             Text(e.subtitle).font(Theme.body).foregroundStyle(Theme.ink2)
             if !ready {
-                ProgressView(value:Double(saved),total:Double(e.size)).tint(Theme.tealInk)
+                BrassPlaybackLine(progress: CGFloat(e.size > 0 ? Double(saved) / Double(e.size) : 0))
                 Text("\(size(saved)) / \(size(e.size)) · 还需下载 \(size(e.size-saved))")
                     .font(Theme.caption).monospacedDigit()
                 if let date = status?.lastWrite, !current {

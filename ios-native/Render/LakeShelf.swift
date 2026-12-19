@@ -73,8 +73,27 @@ enum LakeShelf {
     private struct Join {
         let dry, wet: Int
         let tangent: Point
-        let clearance: Float
+        let clearance, length: Float
         var turn: Float?
+        var encoded: Float = 0
+    }
+
+    // One descriptor per surveyed tip, reused by every triangle on both
+    // banks. Keep the existing 16-byte vertex and its 2..<4 turn marker.
+    // The mantissa holds strength (5), bisector (7+7) and arm length (4).
+    // The mean of unit tangents gives the bisector scaled by cos(angle/2).
+    // The arm ends before the midpoint even with the shader's 1.25x fade.
+    private static func encodeTurn(_ turn: Float, axis: Point, length: Float, clearance: Float) -> Float {
+        func component(_ value: Float) -> UInt32 {
+            UInt32(min(126, max(0, (value * 63 + 63).rounded())))
+        }
+        let cosine = hypot(axis.x, axis.y)
+        let span = min(0.375 * length, 1.05 * clearance, 1.8 / max(0.1, cosine))
+        let arm: UInt32 = abs(turn) > 0.82 && span >= 0.75 ? UInt32(min(15, span * 4)) : 0
+        let energy = UInt32(min(31, max(0, ((abs(turn) - 0.5) * 62).rounded())))
+        let bits = (energy << 18) | (component(axis.x) << 11) | (component(axis.y) << 4) | arm
+        let marker = Float(bitPattern: 0x40000000 | bits)
+        return turn < 0 ? -marker : marker
     }
 
     // Keep the original colour at a town anchor and where the last
@@ -148,7 +167,7 @@ enum LakeShelf {
             // Use the actual two-sided clearance for the cross-shore fade.
             let room = min(size,depth(dry),depth(wet))
             guard let other = joins[p] else {
-                joins[p] = Join(dry:dry,wet:wet,tangent:tangent,clearance:room)
+                joins[p] = Join(dry:dry,wet:wet,tangent:tangent,clearance:room,length:size)
                 return
             }
             let cosine = tangent.x*other.tangent.x + tangent.y*other.tangent.y
@@ -160,7 +179,12 @@ enum LakeShelf {
             }
             let arc = ease((cosine+0.965)/0.90) * ease((0.83-cosine)/0.35)
             let strength = arc * ease((width-0.26)/0.78)
-            joins[p]?.turn = (other.dry == dry ? 1 : -1) * (0.50+0.50*strength)
+            let turn: Float = (other.dry == dry ? 1 : -1) * (0.50+0.50*strength)
+            var joint = other
+            joint.turn = turn
+            joint.encoded = encodeTurn(turn, axis: (tangent + other.tangent) * 0.5,
+                                       length: min(size, other.length), clearance: width)
+            joins[p] = joint
         }
         for edge in map.edges {
             let i = Int(edge.a), j = Int(edge.b)
@@ -219,13 +243,14 @@ enum LakeShelf {
             let wet = !map.isLand(cell)
             func point(_ p: Point, toward q: Point? = nil) -> Vertex {
                 let grade = slope[p] ?? 0
-                let bend = joins[p]?.turn ?? 0
+                let joint = joins[p]
+                let bend = joint?.turn ?? 0
                 // Magnitude 1...2 for inland water, 3...4 for tidal shores.
                 let material = (wet ? 1 : -1) * ((sea ? 3 : 1)+grade)
                 guard let q else {
                     // The actual distance at either end is zero. Encode a
                     // turn outside the shared river vertex range [-1,1].
-                    return Vertex(p.x,p.y,4*bend,material)
+                    return Vertex(p.x,p.y,bend == 0 ? 0 : (joint?.encoded ?? 0),material)
                 }
                 let d = q-p
                 let reach: Float = sea ? (wet ? 2.92 : 1.84) : (wet ? 2.45 : 1.52)

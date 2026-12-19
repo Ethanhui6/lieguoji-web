@@ -259,6 +259,15 @@ extension MapRenderer {
         dye *= mix(0.71,1.0,smoothstep(0.0,0.19,z));
         return float4(saturate(dye),albedo.a);
     }
+    // Cross fractures cut the exposed ledges, with a narrow sunlit edge and
+    // a cooler recess. Reuse the terrain's world-locked grains in both paths.
+    static float rockFracture(float matrix, float erosion, float light, float pixel) {
+        float cut = matrix + (erosion-0.5)*0.24 - 0.49;
+        float cleft = 1.0-smoothstep(0.004,0.019+0.22*pixel,abs(cut));
+        float bevel = 1.0-smoothstep(0.006,0.032+0.17*pixel,abs(cut-0.044));
+        float broken = smoothstep(0.24,0.61,erosion)*(1.0-smoothstep(0.045,0.17,pixel));
+        return broken*((0.052+0.072*light)*bevel-(0.17-0.04*light)*cleft);
+    }
     fragment float4 palaceFragment(WeatherPalaceOut in [[stage_in]], constant Uniforms& u [[buffer(2)]],
                                    texture2d<float> field [[texture(7)]], texture2d<float> drifts [[texture(10)]]) {
         if (in.finish.z < -1.5) {
@@ -429,6 +438,7 @@ extension MapRenderer {
                     rock *= 1.0+bedding*((0.17+litFace*0.19)*lip-0.32*recess);
                     float foot = nearRock*(1.0-wall)*smoothstep(0.08,0.28,slope)
                                * (1.0-smoothstep(52.0,68.0,alt));
+                    rock *= 1.0 + bedding*rockFracture(ridge,debris,litFace,max(px,1.0/u.scale));
                     rock = mix(rock,mix(woodland,slate,0.77)*1.14,foot*(0.34+0.51*scree));
                 }
             }
@@ -758,7 +768,10 @@ extension MapRenderer {
     // v16.0.0 博物馆级解析水文河流着色器：下凹暖褐河岸柔影 + fwidth 丝滑抗锯齿 + 随海面色板联动的深心浅岸渐变 + 顺流微光波纹
     struct RiverVertex { packed_float2 position; packed_float2 uv; };
     struct RiverParams { float4 deepColor; float4 shallowColor; float4 bankColor; };
-    struct RiverOut { float4 position [[position]]; float2 uv; float2 world; float scale; float alpha; float2 turns; };
+    struct RiverOut {
+        float4 position [[position]]; float2 uv; float2 world; float scale; float alpha; float2 turns;
+        float4 firstBend, secondBend; float2 arms;
+    };
     vertex RiverOut riverVertex(uint id [[vertex_id]], const device RiverVertex* v [[buffer(0)]], constant Uniforms& u [[buffer(2)]]) {
         RiverVertex rv = v[id];
         RiverOut o;
@@ -768,9 +781,23 @@ extension MapRenderer {
         // surveyed ends, always at slots 0 and 1. Keep their weights
         // separate so two nearby capes do not bow the whole segment.
         o.turns = float2(0.0);
+        o.firstBend = o.secondBend = float4(0.0);
+        o.arms = float2(0.0);
         if (abs(o.uv.x) > 1.5) {
-            float tip = o.uv.x*0.25;
-            o.turns = id%3u == 0u ? float2(tip,0.0) : float2(0.0,tip);
+            // LakeShelf.encodeTurn stores two independent axes even if the
+            // endpoints of this triangle have different kinds of coast.
+            uint bits = as_type<uint>(abs(o.uv.x)) & 0x7fffffu;
+            float weight = 0.5 + float(bits >> 18u) / 62.0;
+            float tip = sign(o.uv.x) * weight;
+            bool first = id%3u == 0u;
+            o.turns = first ? float2(tip,0.0) : float2(0.0,tip);
+            if ((bits & 15u) != 0u && u.scale > 8.0) {
+                float2 axis = float2(float((bits >> 11u) & 127u),float((bits >> 4u) & 127u)) / 63.0 - 1.0;
+                float4 bend = float4(float2(rv.position), axis) * weight;
+                float arm = float(bits & 15u) * 0.25 * weight;
+                if (first) { o.firstBend = bend; o.arms.x = arm; }
+                else { o.secondBend = bend; o.arms.y = arm; }
+            }
             o.uv.x = 0.0;
         }
         o.world = float2(rv.position);
@@ -801,6 +828,36 @@ extension MapRenderer {
         float gain = mix(0.55,1.0,u.pad2)*u.fxParams2.y;
         float dust = bankDusting(dry,grain,weather.r,old,max(weather.g,weather.b),gain);
         return mix(rgb,float3(0.95,0.97,0.99)-shade*0.09,dust);
+    }
+    // Two tangent lines meet in the bisector frame at axial*s = |lateral|*c.
+    // Replace the absolute value inside the bend with a parabola that has
+    // the same value and derivative at either end. Both triangles see the
+    // same distance regardless of the direction of their internal diagonal.
+    static float strandDistance(float axial, float lateral, float c, float s, float arm) {
+        float radius = arm * s;
+        float gap = max(0.0, radius - abs(lateral));
+        return axial * s - c * (abs(lateral) + 0.5 * gap * gap / radius);
+    }
+    static float3 strandBend(RiverOut in, float detail) {
+        if (detail <= 0.0 || max(in.arms.x,in.arms.y) <= 0.0) return float3(0.0);
+        bool first = abs(in.turns.x) >= abs(in.turns.y);
+        float turn = first ? in.turns.x : in.turns.y;
+        float weightedArm = first ? in.arms.x : in.arms.y;
+        if (abs(turn) < 0.04 || weightedArm <= 0.0) return float3(0.0);
+        float inverse = 1.0 / abs(turn);
+        float4 bend = (first ? in.firstBend : in.secondBend) * inverse;
+        float arm = weightedArm * inverse;
+        float2 delta = in.world - bend.xy;
+        float radius2 = arm * arm;
+        float flow = detail * (1.0-smoothstep(0.81*radius2,1.5625*radius2,dot(delta,delta)))
+                   * (1.0-smoothstep(0.65,0.96,in.uv.x));
+        float c = clamp(length(bend.zw),0.10,0.98);
+        float s = sqrt(1.0-c*c);
+        float2 axis = bend.zw/c;
+        float lateral = dot(delta,float2(-axis.y,axis.x));
+        float gap = strandDistance(dot(delta,axis),lateral,c,s,arm);
+        float curl = sign(turn)*(1.0-smoothstep(0.0,arm*s,abs(lateral)));
+        return float3(-sign(turn)*gap,flow,curl);
     }
     // Water and its ink share one zoom ramp. Leave the fallback line alone
     // until both faces of the surveyed lake shelf are actually available.
@@ -839,6 +896,12 @@ extension MapRenderer {
         }
         profile *= sign(in.turns);
         float curl = profile.x + profile.y;
+        // Retire the diagonal-based offset on these two arms, including
+        // outside the fillet. Leaving it there creates a second, sharp lip.
+        float contourDetail = smoothstep(8.0,14.0,in.scale);
+        curl -= contourDetail * dot(profile,step(float2(0.0001),in.arms));
+        float3 bend = strandBend(in,contourDetail);
+        curl = mix(curl,bend.z,bend.y);
         float reach = abs(curl);
         float t = in.uv.x/mix(span,1.0,reach*0.94);
         float wash = 1.0-smoothstep(0.24+0.22*reach*bankDetail,1.0,t);
@@ -850,6 +913,7 @@ extension MapRenderer {
         float sand = smoothstep(0.23,0.80,shelf+grain*0.24-steep*0.46);
         float across = (2.0*wet-1.0)*t + (tidal ? 0.72 : 0.52)*curl;
         float channel = ((bay-0.5)*(0.31+0.32*bankDetail) + (grain-0.5)*0.10)*(1.0-0.76*reach);
+        across = mix(across,bend.x,bend.y);
         if (tidal) {
             sand = saturate(sand-0.29*curl);
             float tide = smoothstep(-0.27,0.29,across+channel);
@@ -1261,6 +1325,10 @@ extension MapRenderer {
                             float cliff = smoothstep(0.085,0.22,abs(groundRelief.g-0.81));
                             float talus = (1.0-cliff)*smoothstep(0.28,0.72,fleck);
                             rgb *= half(1.0 + weight*((0.23+0.11*cliff)*cap - (0.25+0.09*cliff)*foot));
+                            if (u.lightGrain < 0.5) {
+                                float joint = rockFracture(earth,fleck,cap,max(ledgeFootprint,1.0/in.scale));
+                                rgb *= half(1.0 + weight*joint);
+                            }
                             rgb += half3(0.028h,0.012h,-0.018h)*half(weight*(cap-1.3*talus));
                         }
                     } else if (in.scale > 10.0 && u.lightGrain < 0.5) {

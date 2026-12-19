@@ -1273,12 +1273,18 @@ enum ShotTour {
             c.display.palaceNight = false
             for (place, name) in [("温州", "55k-wenzhou"), ("湖州", "55k-huzhou")] {
                 let ids = map.meta.cities.indices.filter { map.meta.cities[$0].name == place }
-                let points = ids.compactMap { targets.towns[$0] }.filter(\.displayOnly).map(\.center)
-                let missing = !targets.hasLayout ? "layout-unavailable" : (ids.isEmpty ? "city-absent" : "no-corrected-lot")
-                await visit.capture(name, points: points, missing: missing) { renderer, point in
+                // displayOnly records a displaced wet anchor. A town already on
+                // dry land must be inspected at its rendered centre as well.
+                let candidates = ids.compactMap { targets.towns[$0] }.filter { $0.detailed && $0.shape != 3 }
+                let missing = !targets.hasLayout ? "layout-unavailable" : (ids.isEmpty ? "city-absent" : "no-detailed-lot")
+                await visit.capture(name, points: candidates.map(\.center), missing: missing) { renderer, point in
                     renderer.drawnSettlements.contains { item in
-                        ids.contains(item.city) && item.center == point && item.displayOnly &&
-                            item.anchor == Point(map.meta.cities[item.city].x, map.meta.cities[item.city].y)
+                        guard item.center == point, item.detailed, item.shape != 3,
+                              let lot = candidates.first(where: { $0.city == item.city && $0.center == point }),
+                              lot.displayOnly == item.displayOnly, lot.anchor == item.anchor,
+                              map.meta.cities.indices.contains(item.city) else { return false }
+                        let city = map.meta.cities[item.city]
+                        return city.name == place && item.anchor == Point(city.x, city.y)
                     }
                 }
             }

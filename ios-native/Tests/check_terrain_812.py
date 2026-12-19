@@ -50,6 +50,9 @@ float corner(float zoom,float turn,float depth) {
 """ + section("static float lakeStrandCoverage", "fragment float4 lakeShelfFragment") + r"""
 float strand(float zoom,float depth,float curl,int tidal,int wet) {
     float grain = 0.54, bay = 0.46, steep = 0.37;
+    // This path exercises the low-detail and protected shore fallback.
+    // check_shore_bends_822.py exercises the measured tangent pairs.
+    struct { float x, y; } bend = {0,0};
 """ + shore + r"""
     assert(t>=0 && wash>=0 && wash<=1 && focus>=0 && focus<=1);
     if(depth==0) assert(seam==1 && wash==1);

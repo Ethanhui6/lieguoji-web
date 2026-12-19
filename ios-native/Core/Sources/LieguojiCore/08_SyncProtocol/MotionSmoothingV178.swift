@@ -45,6 +45,7 @@ public enum MotionSmoothingV178 {
         }
         if !r.regimes.mergingInto.isNull { r.regimes.mergingInto.delete(donorId) }
         if !r.regimes.requestedMerges.isNull { r.regimes.requestedMerges.delete(donorId) }
+        if !r.regimes.mergeStartDay.isNull { r.regimes.mergeStartDay.delete(donorId) }
     }
 
     /// 判定两军当前是否已物理贴近可直接并编；若尚未贴近则返回 false（应转入行军汇合态）。
@@ -117,6 +118,8 @@ public enum MotionSmoothingV178 {
         Regimes.enable(r)
         if r.regimes.mergingInto.isNull { r.regimes.mergingInto = .object() }
         r.regimes.mergingInto[donorId] = JS(anchorId)
+        if r.regimes.mergeStartDay.isNull { r.regimes.mergeStartDay = .object() }
+        if r.regimes.mergeStartDay[donorId].isNull { r.regimes.mergeStartDay[donorId] = r.world.day.clone() }
         // The donor has a real route. Discard its previous wait, never issue a second move.
         ArmyOrders.cancelHomeWait(r, donorId)
         let row = r.armyAutonomy.armies[donorId]
@@ -265,7 +268,31 @@ public enum MotionSmoothingV178 {
                 }
                 toDelete.append(donorId)
             } else {
-                // 若主军已移位或捐兵抵达旧点仍未接触，则重新指向主军最新坐标继续平稳行军靠拢
+                // 自动合编禁止满图追尾移动中的主军：若主军已开拔离州、远距行军或 6 日未汇合，立即释放捐兵恢复作战。
+                if !requested, let bridge = Armies.bridge, !r.armyPositions.isNull, !r.armyPositions.records.isNull {
+                    let dayNow = r.world.day.safeOptionalInt ?? 0
+                    let startDay = r.regimes.mergeStartDay[donorId].safeOptionalInt ?? dayNow
+                    let donorRec = r.armyPositions.records[donorId]
+                    let anchorRec = r.armyPositions.records[anchorId]
+                    if dayNow - startDay > 6 {
+                        toDelete.append(donorId)
+                        continue
+                    }
+                    if !donorRec.isNull && !anchorRec.isNull {
+                        let dLoc = bridge.graph.location(bridge.travel(donorRec))
+                        let aLoc = bridge.graph.location(bridge.travel(anchorRec))
+                        let dProv = bridge.graph.provinces.indices.contains(dLoc.cell) ? Int(bridge.graph.provinces[dLoc.cell]) : -1
+                        let aProv = bridge.graph.provinces.indices.contains(aLoc.cell) ? Int(bridge.graph.provinces[aLoc.cell]) : -1
+                        let anchorLeftProv = dProv >= 0 && aProv >= 0 && dProv != aProv
+                        let anchorFleeing = anchorRec.optFieldString("status") == "moving"
+                            && distance(dLoc.point, aLoc.point) > contactR * 3.5
+                        if anchorLeftProv || anchorFleeing {
+                            toDelete.append(donorId)
+                            continue
+                        }
+                    }
+                }
+                // 若主军微移或捐兵抵达旧点仍未接触，则重新指向主军最新坐标继续平稳行军靠拢
                 let donorRec = r.armyPositions.records[donorId]
                 let trStatus = donorRec.status.optionalString ?? "arrived"
                 var needReaim = (trStatus == "arrived" || trStatus == "halted")

@@ -115,6 +115,33 @@ public enum WarCouncil {
         return morale < 26 ? "士气低落，先在本州休整再出发。" : nil
     }
 
+    /// 进退滞回休整门禁（Schmitt Trigger）：覆盖敌境撤退触发线，并在休整中提高出征恢复线，根治边境进退鬼畜死循环。
+    static func restReasonWithHysteresis(
+        morale: Double,
+        supplies: Double,
+        troopRatio: Double,
+        retreatMorale: Double,
+        retreatTroopFloor: Double,
+        wasResting: Bool
+    ) -> String? {
+        let enterMorale = max(26.0, retreatMorale)
+        let enterSupplies = 26.0
+        let enterTroops = max(0.0, retreatTroopFloor)
+        let moraleLimit = wasResting ? min(72.0, enterMorale + 16.0) : enterMorale
+        let supplyLimit = wasResting ? 48.0 : enterSupplies
+        let troopLimit = enterTroops > 0.01 ? (wasResting ? min(0.55, enterTroops + 0.18) : enterTroops) : 0.0
+        if supplies < supplyLimit {
+            return morale < moraleLimit ? "军粮不足，士气低落，先在本州补给整顿。" : "军粮不足，先在本州补给再出发。"
+        }
+        if morale < moraleLimit {
+            return "士气低落，先在本州休整再出发。"
+        }
+        if troopLimit > 0.01 && troopRatio <= troopLimit {
+            return "兵力减员过多，先在本州整补后再出征。"
+        }
+        return nil
+    }
+
     /// Orders are intent. Only a matching live route or the unit's actual post can fill a slot.
     static func activePost(_ proposed: Int?, travel: ArmyTravel, province: Int?, targetCell: (Int) -> Int?) -> Int? {
         guard let proposed else { return nil }
@@ -271,6 +298,8 @@ extension ArmyOrders {
         let waited: Double
         let morale: Double
         let supplies: Double
+        let troopRatio: Double
+        let resting: Bool
         let isFast: Bool
     }
     struct CouncilSiegeSnap {
@@ -300,6 +329,7 @@ extension ArmyOrders {
         let sieges: [CouncilSiegeSnap]
         let capitalByNation: [String: Int]
         let iqByNation: [String: Regimes.TacticalIQ]
+        let retreatFloorByNation: [String: (morale: Double, troopRatio: Double)]
         /// v36.1.0：纯值通行矩阵快照（零跨线程读取 `WorldSoA` class `var` 属性，确保 `ParallelEngine` 多核绝对线程安全）。
         let nationIndex: [String: Int]
         let accessBits: ContiguousArray<UInt64>
@@ -422,6 +452,7 @@ extension ArmyOrders {
             var strength = [String: Double]()
             let autoArmies = state.armies
             let unitsObj = r.units
+            let tacticsForces = r.tactics.isNull ? JS.null : r.tactics.forces
             let reorgActive = r.reorganization.active
             let hasReorg = !reorgActive.isNull && reorgActive.objectCount > 0
             let hasManual = !manual.isEmpty
@@ -473,6 +504,9 @@ extension ArmyOrders {
                 let rawWaited = row.pledgeTick.optionalNumber.map { (nowTick - $0) / 120.0 } ?? 0.0
                 let rawMorale = a.morale.optionalNumber ?? 80.0
                 let rawSup = a.supplies.optionalNumber ?? 100.0
+                let fullStr = max(1.0, tacticsForces.isNull ? troops : (tacticsForces[id].fullStrength.optionalNumber ?? troops))
+                let ratio = max(0.0, min(1.0, troops / fullStr))
+                let isResting = row.resting.isTruthy
                 let uKey = unitsObj[id].optionalString ?? "Infantry"
                 let uRole = UnitKinds.byKey[uKey]?.role
                 let isFast = (uRole == .cavalry || uRole == .horseArcher || uKey.contains("Panzer") || uKey.contains("Tank") || uKey.contains("Mech") || uKey.contains("Cavalry"))
@@ -495,6 +529,8 @@ extension ArmyOrders {
                     waited: rawWaited.isFinite ? max(0, rawWaited) : 0,
                     morale: rawMorale.isFinite ? max(0, min(100, rawMorale)) : 80.0,
                     supplies: rawSup.isFinite ? max(0, min(100, rawSup)) : 100.0,
+                    troopRatio: ratio,
+                    resting: isResting,
                     isFast: isFast
                 )
                 forcesOf[nid, default: []].append(snap)
@@ -543,9 +579,19 @@ extension ArmyOrders {
             }
 
             var iqByNation = [String: Regimes.TacticalIQ]()
+            var retreatFloorByNation = [String: (morale: Double, troopRatio: Double)]()
             if UnitKinds.enabled {
+                let appReg = !r.regimes.isNull && r.regimes.enabled.isTruthy
                 for nid in nationsForIQ {
-                    iqByNation[nid] = Regimes.tacticalIQ(r, nation: nid)
+                    let iq = Regimes.tacticalIQ(r, nation: nid)
+                    iqByNation[nid] = iq
+                    if appReg {
+                        let prof = AIProfile.evaluate(r, nationId: nid, soa: soa)
+                        retreatFloorByNation[nid] = (
+                            morale: max(iq.retreatMorale, prof.retreatThreshold * 95.0),
+                            troopRatio: prof.retreatThreshold
+                        )
+                    }
                 }
             }
 
@@ -615,6 +661,7 @@ extension ArmyOrders {
                 sieges: sieges,
                 capitalByNation: capitalByNation,
                 iqByNation: iqByNation,
+                retreatFloorByNation: retreatFloorByNation,
                 nationIndex: soa.nationIndex,
                 accessBits: soa.accessBits,
                 wordStride: soa.wordStride,
@@ -744,6 +791,7 @@ extension ArmyOrders {
             }
         }
 
+        let floors = c.retreatFloorByNation[nation] ?? (morale: max(26.0, iq?.retreatMorale ?? 26.0), troopRatio: 0.0)
         var forces = [WarCouncil.Force]()
         var restAt = [String: Int]()
         forces.reserveCapacity(mySnaps.count)
@@ -762,7 +810,10 @@ extension ArmyOrders {
             if c.unitKindsEnabled, !capitalInvaded, !v.fighting, v.provinceController == nation,
                let p = v.provinceIndex, c.provIds.indices.contains(p), foes(p) == 0,
                enemySiegeOnUs[c.provIds[p]] == nil,
-               WarCouncil.restReason(morale: v.morale, supplies: v.supplies) != nil {
+               WarCouncil.restReasonWithHysteresis(
+                   morale: v.morale, supplies: v.supplies, troopRatio: v.troopRatio,
+                   retreatMorale: floors.morale, retreatTroopFloor: floors.troopRatio, wasResting: v.resting
+               ) != nil {
                 restAt[v.id] = p
             }
             let liveRally = v.pledge != nil && !v.fighting ? v.ordered.flatMap { foes($0) == 0 ? $0 : nil } : nil
@@ -1157,13 +1208,25 @@ extension ArmyOrders {
                 if isOverseasFront, let portIdx = embarkPortIdx {
                     rally[item.p] = portIdx
                 } else if !isOverseasFront, landEdges.indices.contains(item.p) {
-                    var best = -1, bestDistance = Double.infinity
-                    for qi in landEdges[item.p] where c.provControllers[qi] == nation && foes(qi) == 0 {
-                        let at = center(qi)
-                        let d: Double = jsHypot(at.x - cx, at.y - cy)
-                        if d < bestDistance || (d == bestDistance && qi < best) { bestDistance = d; best = qi }
+                    // 优先沿用已有部队针对同一目标的安全集结地，禁止随全军质心漂移来回换点。
+                    var existingRally = -1
+                    for f in forces where f.movable && f.pledged && f.target == item.p {
+                        if let rp = f.rallyPost, landEdges[item.p].contains(rp),
+                           c.provControllers[rp] == nation, foes(rp) == 0 {
+                            if existingRally < 0 || rp < existingRally { existingRally = rp }
+                        }
                     }
-                    if best >= 0 { rally[item.p] = best }
+                    if existingRally >= 0 {
+                        rally[item.p] = existingRally
+                    } else {
+                        var best = -1, bestDistance = Double.infinity
+                        for qi in landEdges[item.p] where c.provControllers[qi] == nation && foes(qi) == 0 {
+                            let at = center(qi)
+                            let d: Double = jsHypot(at.x - cx, at.y - cy)
+                            if d < bestDistance || (d == bestDistance && qi < best) { bestDistance = d; best = qi }
+                        }
+                        if best >= 0 { rally[item.p] = best }
+                    }
                 }
             }
         }
@@ -1192,7 +1255,10 @@ extension ArmyOrders {
                 let snapById = Dictionary(uniqueKeysWithValues: mySnaps.map { ($0.id, $0) })
                 for (aid, duty) in duties {
                     guard case .attack = duty, let snap = snapById[aid], !snap.fighting else { continue }
-                    if WarCouncil.restReason(morale: snap.morale, supplies: snap.supplies) != nil {
+                    if WarCouncil.restReasonWithHysteresis(
+                        morale: snap.morale, supplies: snap.supplies, troopRatio: snap.troopRatio,
+                        retreatMorale: floors.morale, retreatTroopFloor: floors.troopRatio, wasResting: snap.resting
+                    ) != nil {
                         // The entire friendly province is a supply source. A nearer
                         // province centre across a waterway is no reason to leave it.
                         if let local = snap.provinceIndex, snap.provinceController == nation, foes(local) == 0 {

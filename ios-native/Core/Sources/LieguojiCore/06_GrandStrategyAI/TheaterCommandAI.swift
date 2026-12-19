@@ -920,6 +920,9 @@ public enum TheaterCommandAI {
                         soa: soa,
                         reason: ord.reason
                     ) {
+                        if let fromPid = loc.province?.fieldString("id"), let fromIdx = soa.provIndex[fromPid] {
+                            UnifiedMilitaryDirector.recordProvinceAvoidance(r, armyId: ord.armyId, provinceIdx: fromIdx, days: 8, day: day)
+                        }
                         retreatsIssued += 1
                     }
                 }

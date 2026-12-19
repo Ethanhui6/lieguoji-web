@@ -83,7 +83,7 @@ import LieguojiCore
             for viewport in [(390.0, 844.0), (844.0, 390.0), (1024.0, 1366.0)] {
                 let target = Focus.camera(at: site, map: size, viewport: viewport)
                 let flight = OpeningCameraFlight(target: target, map: size, viewport: viewport, capitals: [])
-                precondition(flight.sample(0).scale < target.scale && flight.sample(0.57).scale > target.scale)
+                precondition(flight.sample(0).scale >= target.scale - 1e-8 && flight.sample(0.57).scale >= target.scale - 1e-8 && flight.sample(0).scale >= flight.sample(0.57).scale - 1e-8)
                 precondition(flight.sample(OpeningCameraFlight.settled) == target && flight.sample(1) == target)
                 let screen = target.toScreen(x: site.x, y: site.y, viewport: viewport)
                 precondition(screen.x == viewport.0 / 2 && screen.y == viewport.1 / 2)

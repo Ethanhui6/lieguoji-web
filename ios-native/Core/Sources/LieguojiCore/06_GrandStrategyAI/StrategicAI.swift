@@ -170,6 +170,9 @@ public enum StrategicAI {
 
         let refX: Double = myLandCenters.isEmpty ? 0.0 : (myLandCenters.reduce(0.0) { $0 + $1.x } / Double(myLandCenters.count))
         let refY: Double = myLandCenters.isEmpty ? 0.0 : (myLandCenters.reduce(0.0) { $0 + $1.y } / Double(myLandCenters.count))
+        // 保留上期仍在交战的核心战略目标粘性（+25%），并按 15 日战役周期采样噪声，杜绝每隔几天目标大跳变。
+        let prevTargets = Set(currentPlan(r, nationId: nationId)?.primaryTargets ?? [])
+        let noiseDay = (day / 15) * 15
 
         var scored = [(pid: String, score: Double, seaComp: Int?)]()
         for pi in 0..<soa.provinceCount {
@@ -202,7 +205,7 @@ public enum StrategicAI {
             guard touchesMe || reachableSeaComp != nil else { continue }
 
             let trueEnemy = enemyTroopsByProv[pid] ?? 0.0
-            let estEnemy = AIProfile.estimatedEnemyPower(truePower: trueEnemy, profile: prof, seedKey: "\(nationId)|str|\(pid)", day: day)
+            let estEnemy = AIProfile.estimatedEnemyPower(truePower: trueEnemy, profile: prof, seedKey: "\(nationId)|str|\(pid)", day: noiseDay)
             let dist = jsHypot(soa.provCenterX[pi] - refX, soa.provCenterY[pi] - refY)
 
             var sc = 65.0
@@ -222,8 +225,11 @@ public enum StrategicAI {
             if case .assistAttack(let dirPid) = directive, dirPid == pid {
                 sc += 180.0
             }
+            if prevTargets.contains(pid) {
+                sc *= 1.25
+            }
 
-            let noisySc = AIProfile.noisyUtility(baseScore: max(5.0, sc), profile: prof, seedKey: "\(nationId)|sp|\(pid)", day: day)
+            let noisySc = AIProfile.noisyUtility(baseScore: max(5.0, sc), profile: prof, seedKey: "\(nationId)|sp|\(pid)", day: noiseDay)
             scored.append((pid, noisySc, reachableSeaComp))
         }
 

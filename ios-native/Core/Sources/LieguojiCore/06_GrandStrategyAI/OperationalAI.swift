@@ -48,6 +48,9 @@ public enum OperationalAI {
             if !r.regimes.airRequests.isNull && r.regimes.airRequests.objectCount > 0 {
                 r.regimes.airRequests = .object()
             }
+            if !r.regimes.portStaging.isNull && r.regimes.portStaging.objectCount > 0 {
+                r.regimes.portStaging = .object()
+            }
             return
         }
         if r.regimes.taskForces.isNull { r.regimes.taskForces = .object() }
@@ -181,6 +184,9 @@ public enum OperationalAI {
     /// never the current travel record, a replacement escort or the unit itself.
     static func releasePassageOnTakeover(_ r: JS, armyID: String, replacedTravel: Bool = false) {
         CarrierTransit.takeOver(r, armyID, replacedTravel: replacedTravel)
+        if !r.regimes.isNull && !r.regimes.portStaging.isNull {
+            r.regimes.portStaging.delete(armyID)
+        }
         let order = r.regimes.campaignOrders[armyID]
         guard order.capturedHarbour.isTruthy, order.passage.id.optionalString != nil,
               order.passage.armyId.optionalString == armyID else { return }
@@ -602,8 +608,10 @@ public enum OperationalAI {
                             here: strong,
                             soa: soa,
                             reason: heldComp != nil ? "前方港口已受我方控制，奉命渡海接应。" : "奉命经出发港渡海，前往对岸的战役目标。",
+                            assignment: "attacking",
                             landingSea: matchedComp
                         ) {
+                            if !r.regimes.portStaging.isNull { r.regimes.portStaging.delete(aid) }
                             r.regimes.campaignOrders[aid] = co
                             if heldComp != nil {
                                 recordPassage(r, order: co, army: aid, embark: embarkPort, target: targetPid,
@@ -628,16 +636,33 @@ public enum OperationalAI {
                             retreat: false,
                             authority: .operational,
                             score: 72.0,
-                            commitDays: 6,
+                            commitDays: 8,
                             space: space,
                             here: strong,
                             soa: soa,
-                            reason: "先到出发港集结，准备渡海。"
+                            reason: "先到出发港集结，准备渡海。",
+                            assignment: "staging"
                         )
-                        if accepted { assignedArmyIds.insert(aid) }
-                        else { waiting = "等待可用路线" }
+                        if accepted {
+                            if r.regimes.portStaging.isNull { r.regimes.portStaging = .object() }
+                            let ps = JS.object()
+                            ps.port = JS(embarkPort.provinceId)
+                            ps.target = JS(targetPid)
+                            ps.untilDay = JS(day + 10)
+                            r.regimes.portStaging[aid] = ps
+                            assignedArmyIds.insert(aid)
+                        } else { waiting = "等待可用路线" }
                         phase = .staging
                     } else if !seaReady {
+                        if atEmbarkPort {
+                            if r.regimes.portStaging.isNull { r.regimes.portStaging = .object() }
+                            let ps = JS.object()
+                            ps.port = JS(embarkPort.provinceId)
+                            ps.target = JS(targetPid)
+                            ps.untilDay = JS(day + 10)
+                            r.regimes.portStaging[aid] = ps
+                            assignedArmyIds.insert(aid)
+                        }
                         phase = .securingSea
                     }
                 } else if embarkIdx >= 0 {
@@ -657,13 +682,20 @@ public enum OperationalAI {
                                 retreat: false,
                                 authority: .operational,
                                 score: 66.0,
-                                commitDays: 6,
+                                commitDays: 8,
                                 space: space,
                                 here: v,
                                 soa: soa,
-                                reason: "先到出发港与友军会合，等待整编。"
+                                reason: "先到出发港与友军会合，等待整编。",
+                                assignment: "staging"
                             ) else { continue }
                         }
+                        if r.regimes.portStaging.isNull { r.regimes.portStaging = .object() }
+                        let ps = JS.object()
+                        ps.port = JS(embarkPort.provinceId)
+                        ps.target = JS(targetPid)
+                        ps.untilDay = JS(day + 10)
+                        r.regimes.portStaging[aid] = ps
                         assignedArmyIds.insert(aid)
                         rallied += 1
                     }

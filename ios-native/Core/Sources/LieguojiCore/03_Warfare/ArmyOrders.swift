@@ -1202,13 +1202,25 @@ public enum ArmyOrders {
     static func isRestingOrGathering(_ r: JS, here: Armies.Located, soa: WorldSoA) -> Bool {
         guard UnitKinds.enabled, r.regimes.enabled.isTruthy else { return false }
         let a = here.army
-        if WarCouncil.restReason(morale: a.optFieldNumber("morale") ?? 80,
-                                 supplies: a.optFieldNumber("supplies") ?? 100) != nil { return true }
         let id = a.fieldString("id"), row = r.armyAutonomy.armies[id]
+        let nid = a.fieldString("nationId")
+        let iq = Regimes.tacticalIQ(r, nation: nid)
+        let prof = AIProfile.evaluate(r, nationId: nid, soa: soa)
+        let troops = a.fieldNumber("troops")
+        let fullStr = max(1.0, r.tactics.isNull ? troops : (r.tactics.forces[id].fullStrength.optionalNumber ?? troops))
+        let ratio = max(0.0, min(1.0, troops / fullStr))
+        if WarCouncil.restReasonWithHysteresis(
+            morale: a.optFieldNumber("morale") ?? 80,
+            supplies: a.optFieldNumber("supplies") ?? 100,
+            troopRatio: ratio,
+            retreatMorale: max(iq.retreatMorale, prof.retreatThreshold * 95.0),
+            retreatTroopFloor: prof.retreatThreshold,
+            wasResting: row.resting.isTruthy
+        ) != nil { return true }
         guard row.fieldString("decision") == "staging",
               let pledge = row.pledge.optionalString, let goal = soa.provIndex[pledge],
               let postID = row.targetId.optionalString, let post = soa.provIndex[postID],
-              let nation = soa.nationIndex[a.fieldString("nationId")],
+              let nation = soa.nationIndex[nid],
               Int(soa.provController[post]) == nation, soa.isAtWar(nation, Int(soa.provController[goal])),
               r.armyPositions.records[id] === here.travel, let bridge = Armies.bridge else { return false }
         let province = here.province.flatMap { soa.provIndex[$0.fieldString("id")] }
@@ -1280,9 +1292,11 @@ public enum ArmyOrders {
         }
         // Other directors do not call selection.note(). Only bind an explicitly
         // supplied assignment to a trip after both arbitration and routing pass.
-        // Coordinated non-retreat orders retain the separate council post.
+        // Coordinated non-retreat orders with explicit assignment (e.g. OperationalAI
+        // port staging or amphibious launch) must also write back targetId/decision so
+        // ArmyOrders and AIWatchdog recognize their post instead of pulling them inland.
         if !player, r.regimes.enabled.isTruthy, case .move(let q, let withdrawing) = action,
-           (bypassLock && withdrawing) || (!bypassLock && coordinatedReason?.isEmpty == false) {
+           (bypassLock && (withdrawing || assignment != nil)) || (!bypassLock && coordinatedReason?.isEmpty == false) {
             let record = r.armyAutonomy.armies[id]
             if !record.isNull {
                 cancelHomeWait(r, id)
@@ -1314,13 +1328,14 @@ public enum ArmyOrders {
                     }
                 }
                 if status == "moving" {
+                    let estDays = max(5, min(14, (value.travel.nodes.length + 1) / 2))
                     UnifiedMilitaryDirector.recordCommitment(
                         r,
                         armyId: id,
                         targetProvinceIdx: targetIdx,
                         authority: isRetreat ? .emergency : .tactical,
                         score: isRetreat ? 88.0 : 50.0,
-                        commitDays: isRetreat ? 4 : 3,
+                        commitDays: isRetreat ? max(5, min(10, estDays)) : max(6, min(14, estDays)),
                         day: dayNow
                     )
                 }
@@ -1373,6 +1388,9 @@ public enum ArmyOrders {
         if !r.regimes.watchdog.units.isNull { r.regimes.watchdog.units.delete("a:" + id) }
         MotionSmoothingV178.cancelConvergence(r, donorId: id)
         UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
+        UnifiedMilitaryDirector.clearProvinceAvoidance(r, armyId: id)
+        if !r.regimes.isNull && !r.regimes.portStaging.isNull { r.regimes.portStaging.delete(id) }
+        if !r.armyAutonomy.armies[id].isNull { r.armyAutonomy.armies[id].delete("resting") }
         let s = r.voyages
         if !s.manualArmies.asArray.contains(where: { $0.asString == id }) { s.manualArmies.push(JS(id)) }
         for (nation, mission) in s.missions.objectEntries where mission.armyId.optionalString == id {
@@ -2265,6 +2283,49 @@ public enum ArmyOrders {
                 row.nextTick = JS(tick + max(60, nationRetry))
                 continue
             }
+            // v44.2.8：保护由 OperationalAI 调度至出发港等待制海/整编的跨海梯队，防止到港停步后立刻被常规陆军 AI 拉回内陆形成港口↔内陆无限拉扯！
+            if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && !r.regimes.portStaging.isNull {
+                let ps = r.regimes.portStaging[id]
+                if !ps.isNull {
+                    let curDayPS = r.world.day.asInt
+                    let psUntil = ps.untilDay.safeOptionalInt ?? -1
+                    let psPortPid = ps.port.optionalString ?? ""
+                    let psTargetPid = ps.target.optionalString ?? ""
+                    let psPortIdx = provinceAt[psPortPid]
+                    let psTargetIdx = provinceAt[psTargetPid]
+                    let portFriendly = psPortIdx.map { pIdx in
+                        let cIdx = Int(soaProvCtrl[pIdx])
+                        return nationIdx >= 0 && (cIdx == nationIdx || (cIdx >= 0 && batchSoA.hasAccess(nationIdx, cIdx)))
+                    } ?? false
+                    let targetHostile = psTargetIdx.map { tIdx in
+                        let cIdx = Int(soaProvCtrl[tIdx])
+                        return cIdx >= 0 && cIdx < nCount && enemySet.contains(soaNationIds[cIdx])
+                    } ?? false
+                    let capSafe = nationCapProvIdx[nation].map { capIdx in
+                        !presentAtIdx[capIdx].contains { $0.fieldString("status") != "retreating" && enemySet.contains($0.fieldString("nationId")) }
+                    } ?? true
+                    let aStatPS = a.fieldString("status")
+                    let atOrBoundForPort: Bool = {
+                        guard let pIdx = psPortIdx else { return false }
+                        if hereProvIdx == pIdx { return true }
+                        if here.travel.fieldString("status") == "moving",
+                           let city = g.targetCell(province: pIdx),
+                           bridge.travel(here.travel).nodes.last == city { return true }
+                        return false
+                    }()
+                    if curDayPS <= psUntil && !en.isEmpty && portFriendly && targetHostile && capSafe
+                        && aStatPS == "idle" && (held.isEmpty || !held.contains(Daily.key("army", id)))
+                        && atOrBoundForPort {
+                        row.targetId = JS(psPortPid)
+                        row.decision = JS("staging")
+                        row.aiStateTag = JS("港岸待航")
+                        row.nextTick = JS(tick + max(60, nationRetry))
+                        continue
+                    } else {
+                        r.regimes.portStaging.delete(id)
+                    }
+                }
+            }
             // v38.5.4 战役级战略调兵与两栖登录目标锁定：确保淞沪会战等重大战役的跨省驰援与渡海强袭军团完成既定集结/抢滩，不被常规 AI 次日随意改派！
             if UnitKinds.enabled && !r.regimes.isNull && r.regimes.enabled.isTruthy && !r.regimes.campaignOrders.isNull {
                 let camp = r.regimes.campaignOrders[id]
@@ -2481,6 +2542,10 @@ public enum ArmyOrders {
                             guard issue(r, id, .move(province: q, retreat: true), space: space, here: here, soa: batchSoA, presentAtIdx: presentAtIdx) else { row.nextTick = JS(tick + nationRetry); continue dispatch }
                             row.targetId = provinceList[q].id.clone(); row.campaignId = .null; row.issuedTick = JS(tick)
                             row.pledge = .null; row.pledgeTick = .null
+                            if exhausted { row.resting = JS(true) }
+                            if outmatched {
+                                UnifiedMilitaryDirector.recordProvinceAvoidance(r, armyId: id, provinceIdx: hereProvIdx, days: 6, day: r.world.day.asInt)
+                            }
                             let why: String
                             if outmatched { why = "敌众我寡，退回本国整顿后再战。" }
                             else if (a.optFieldNumber("supplies") ?? 100) <= supplyFloor { why = "随军余粮不足，退回本国补给。" }
@@ -2779,11 +2844,32 @@ public enum ArmyOrders {
                 case .defend: return nil
                 case .attack, .stage, .hold, nil: break
                 }
-                return WarCouncil.restReason(morale: a.optFieldNumber("morale") ?? 80,
-                                             supplies: a.optFieldNumber("supplies") ?? 100)
+                let fullStr = max(1.0, r.tactics.forces[id].fullStrength.optionalNumber ?? a.fieldNumber("troops"))
+                let ratio = max(0.0, min(1.0, a.fieldNumber("troops") / fullStr))
+                let profFloor = aiProf?.retreatThreshold ?? 0.25
+                let rMorale = max(iq?.retreatMorale ?? 26.0, profFloor * 95.0)
+                return WarCouncil.restReasonWithHysteresis(
+                    morale: a.optFieldNumber("morale") ?? 80,
+                    supplies: a.optFieldNumber("supplies") ?? 100,
+                    troopRatio: ratio,
+                    retreatMorale: rMorale,
+                    retreatTroopFloor: profFloor,
+                    wasResting: row.resting.isTruthy
+                )
             }()
-            let recalled = reviewRally || rest != nil ||
-                (duty.map { $0.replaces(target: targetIdx, decision: row.fieldString("decision")) } ?? false)
+            if rest == nil && row.resting.isTruthy && aStatus == "idle" {
+                row.delete("resting")
+            }
+            let dutyReplaces: Bool = {
+                guard let duty, duty.replaces(target: targetIdx, decision: row.fieldString("decision")) else { return false }
+                if originalTargets, case .hold(let holdProv) = duty {
+                    let holdIsCapital = nationCapProvIdx[nation] == holdProv
+                    let holdThreatened = enemyAtIdx(holdProv) != nil || besieged.contains(holdProv)
+                    if !holdIsCapital && !holdThreatened { return false }
+                }
+                return true
+            }()
+            let recalled = reviewRally || rest != nil || dutyReplaces
             // App worlds: 行军途中若前方目标突然集结重兵（>1.85× 我方合围兵力），及时中止孤军送死，改交军机重算路线或集结
             var trapAbort = false
             if originalTargets, ongoing, !recalled, row.fieldString("decision") == "attacking",
@@ -2798,11 +2884,14 @@ public enum ArmyOrders {
                         let converging = max(aTroops, headingOf[nation]?[tid] ?? aTroops)
                         let abortRatio = iq?.trapAbortRatio ?? 1.85
                         if foesThere > abortRatio * converging { trapAbort = true }
-                        // 残兵惜力：名将统军士气低迷或兵力残破时主动止损，昏君则放任孤军送死
-                        let moraleFloor = (iq?.retreatMorale ?? 24) / 100.0
-                        if (iq?.tier ?? 0) >= 0, (a.optFieldNumber("morale") ?? 1.0) < moraleFloor || aTroops < 320, foesThere > aTroops * 0.75 {
+                        // 残兵惜力：名将统军士气低迷或兵力残破时主动止损（morale 量纲 0..100），昏君则放任孤军送死
+                        let moraleFloor = iq?.retreatMorale ?? 24.0
+                        if (iq?.tier ?? 0) >= 0, (a.optFieldNumber("morale") ?? 80.0) < moraleFloor || aTroops < 320, foesThere > aTroops * 0.75 {
                             trapAbort = true
                         }
+                    }
+                    if trapAbort {
+                        UnifiedMilitaryDirector.recordProvinceAvoidance(r, armyId: id, provinceIdx: tIdx, days: 6, day: r.world.day.asInt)
                     }
                 }
             }
@@ -2879,6 +2968,7 @@ public enum ArmyOrders {
             // alone should not push other exhausted columns out of safe posts.
             if let rest {
                 if ongoing && !halt() { continue }
+                row.resting = JS(true)
                 row.pledge = .null; row.pledgeTick = .null
                 note("waiting", rest, clear: true)
                 row.nextTick = JS(tick + max(120, nationRetry))
@@ -2923,7 +3013,18 @@ public enum ArmyOrders {
                 if denial == invalidEmbarkReason { refusedEmbarkPosts.insert(index) }
                 return denial
             }
-            if let duty {
+            let curDayForAvoid = originalTargets ? r.world.day.asInt : 0
+            let dutyAvoided: Bool = {
+                guard originalTargets, let duty else { return false }
+                let dp = duty.province
+                if nationCapProvIdx[nation] == dp { return false }
+                if case .defend = duty, urgentRelief { return false }
+                if UnifiedMilitaryDirector.isProvinceAvoided(r, armyId: id, provinceIdx: dp, day: curDayForAvoid) { return true }
+                if case .stage(_, let goal) = duty,
+                   UnifiedMilitaryDirector.isProvinceAvoided(r, armyId: id, provinceIdx: goal, day: curDayForAvoid) { return true }
+                return false
+            }()
+            if let duty, !dutyAvoided {
                 let p = duty.province
                 if case .stage(let at, let goal) = duty {
                     guard at >= 0 && at < pCount && goal >= 0 && goal < pCount else { continue }
@@ -3161,6 +3262,7 @@ public enum ArmyOrders {
                 }()
                 let viable = candidates.filter { cand in
                     if invadedSet.contains(cand.id) { return true }
+                    if UnifiedMilitaryDirector.isProvinceAvoided(r, armyId: id, provinceIdx: cand.id, day: curDayNow) { return false }
                     let trueFoe = foes(cand.id)
                     let estFoe = aiProf.map { AIProfile.estimatedEnemyPower(truePower: trueFoe, profile: $0, seedKey: "\(id)|v|\(cand.id)", day: curDayNow) } ?? trueFoe
                     return estFoe <= viableRatio * (mine + friends(cand.id))

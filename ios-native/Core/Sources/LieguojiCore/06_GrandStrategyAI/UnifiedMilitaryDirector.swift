@@ -82,9 +82,21 @@ public enum UnifiedMilitaryDirector {
     ) -> Bool {
         guard isAppActive(r) else { return true }
         let locks = r.regimes.cmdLock
-        guard !locks.isNull else { return true }
+        if locks.isNull {
+            if authority < .emergency && !startingRetreat
+                && isProvinceAvoided(r, armyId: armyId, provinceIdx: targetProvinceIdx, day: day) {
+                return false
+            }
+            return true
+        }
         let entry = locks[armyId]
-        guard !entry.isNull else { return true }
+        if entry.isNull {
+            if authority < .emergency && !startingRetreat
+                && isProvinceAvoided(r, armyId: armyId, provinceIdx: targetProvinceIdx, day: day) {
+                return false
+            }
+            return true
+        }
 
         let moving = isArmyMoving(r, armyId: armyId)
         let lockedTarget = entry.t.safeOptionalInt ?? -1
@@ -96,12 +108,23 @@ public enum UnifiedMilitaryDirector {
             return startingRetreat && authority >= .emergency
         }
 
-        // 已到达/驻停/受阻的部队允许立即重新领命，绝不把静止部队锁死在原地。
-        guard moving, day < untilDay else { return true }
+        // 已到达/驻停/受阻的部队允许立即重新领命（仍尊重近期突出部/陷阱退避记忆，防止撤回邻州次日再被派回）。
+        if !moving || day >= untilDay {
+            if authority < .emergency && !startingRetreat
+                && isProvinceAvoided(r, armyId: armyId, provinceIdx: targetProvinceIdx, day: day) {
+                return false
+            }
+            return true
+        }
 
         // 紧急勤王/保命后撤/看门狗救援无条件打破常规承诺锁。
         if authority >= .emergency {
             return true
+        }
+
+        // 近期因敌众我寡/突出部险境/陷阱中止而退避的州郡，在冷却期内禁止常规指令再度派回火坑。
+        if !startingRetreat && isProvinceAvoided(r, armyId: armyId, provinceIdx: targetProvinceIdx, day: day) {
+            return false
         }
 
         let lockedRank = entry.a.safeOptionalInt ?? OrderAuthority.tactical.rawValue
@@ -164,6 +187,44 @@ public enum UnifiedMilitaryDirector {
         }
     }
 
+    /// 记录短期退避州郡（突出部撤出、敌众我寡败退或陷阱中止后，防止常规军令次日原路派回死循环）。
+    public static func recordProvinceAvoidance(
+        _ r: JS,
+        armyId: String,
+        provinceIdx: Int,
+        days: Int,
+        day: Int
+    ) {
+        guard isAppActive(r), provinceIdx >= 0, days > 0 else { return }
+        if r.regimes.avoidProv.isNull { r.regimes.avoidProv = .object() }
+        let existing = r.regimes.avoidProv[armyId]
+        let book = existing.isNull ? JS.object() : existing
+        let key = String(provinceIdx)
+        let nextUntil = day + days
+        if (book[key].safeOptionalInt ?? -1) < nextUntil {
+            book[key] = JS.int(nextUntil)
+        }
+        if existing.isNull {
+            r.regimes.avoidProv[armyId] = book
+        }
+    }
+
+    @inline(__always)
+    public static func isProvinceAvoided(_ r: JS, armyId: String, provinceIdx: Int, day: Int) -> Bool {
+        guard isAppActive(r), provinceIdx >= 0, !r.regimes.avoidProv.isNull else { return false }
+        let book = r.regimes.avoidProv[armyId]
+        guard !book.isNull else { return false }
+        let until = book[String(provinceIdx)].safeOptionalInt ?? -1
+        return day <= until
+    }
+
+    public static func clearProvinceAvoidance(_ r: JS, armyId: String) {
+        guard !r.regimes.isNull, !r.regimes.avoidProv.isNull else { return }
+        if !r.regimes.avoidProv[armyId].isNull {
+            r.regimes.avoidProv.delete(armyId)
+        }
+    }
+
     /// 统一仲裁并下发陆军自主移动指令：先判锁、再寻路、成功即落锁。
     @discardableResult
     static func issueCoordinated(
@@ -179,6 +240,7 @@ public enum UnifiedMilitaryDirector {
         here: Armies.Located?,
         soa: WorldSoA,
         reason: String? = nil,
+        assignment: String? = nil,
         landingSea: Int? = nil
     ) -> Bool {
         let day = r.world.day.asInt
@@ -205,6 +267,7 @@ public enum UnifiedMilitaryDirector {
             soa: soa,
             bypassLock: true,
             coordinatedReason: reason,
+            assignment: assignment,
             landingSea: landingSea
         )
         if ok {
@@ -221,26 +284,55 @@ public enum UnifiedMilitaryDirector {
         return ok
     }
 
-    /// 周期性清理已过期或已亡失军团的承诺锁，保持运行状态与存档精简。
+    /// 周期性清理已过期或已亡失军团的承诺锁、退避记忆与港口待航标记，保持运行状态与存档精简。
     public static func pruneExpiredLocks(_ r: JS, day: Int) {
-        guard isAppActive(r), !r.regimes.cmdLock.isNull else { return }
+        guard isAppActive(r) else { return }
         let locks = r.regimes.cmdLock
-        guard locks.objectCount > 0 else { return }
+        let avoids = r.regimes.avoidProv
+        let staging = r.regimes.portStaging
+        guard (!locks.isNull && locks.objectCount > 0)
+            || (!avoids.isNull && avoids.objectCount > 0)
+            || (!staging.isNull && staging.objectCount > 0) else { return }
         var liveIds = Set<String>()
         let armies = r.world.armies.asArray
         liveIds.reserveCapacity(armies.count)
         for a in armies where a.fieldNumber("troops") > 0 && a.fieldString("status") != "destroyed" {
             liveIds.insert(a.fieldString("id"))
         }
-        var stale = [String]()
-        locks.forEachEntry { aid, entry in
-            let untilDay = entry.u.safeOptionalInt ?? 0
-            if day > untilDay || !liveIds.contains(aid) {
-                stale.append(aid)
+        if !locks.isNull && locks.objectCount > 0 {
+            var stale = [String]()
+            locks.forEachEntry { aid, entry in
+                let untilDay = entry.u.safeOptionalInt ?? 0
+                if day > untilDay || !liveIds.contains(aid) {
+                    stale.append(aid)
+                }
             }
+            for aid in stale { locks.delete(aid) }
         }
-        for aid in stale {
-            locks.delete(aid)
+        if !avoids.isNull && avoids.objectCount > 0 {
+            var staleArmies = [String]()
+            avoids.forEachEntry { aid, book in
+                if !liveIds.contains(aid) || book.isNull {
+                    staleArmies.append(aid)
+                    return
+                }
+                var expiredKeys = [String]()
+                book.forEachEntry { pKey, val in
+                    if day > (val.safeOptionalInt ?? -1) { expiredKeys.append(pKey) }
+                }
+                for pKey in expiredKeys { book.delete(pKey) }
+                if book.objectCount == 0 { staleArmies.append(aid) }
+            }
+            for aid in staleArmies { avoids.delete(aid) }
+        }
+        if !staging.isNull && staging.objectCount > 0 {
+            var staleStaging = [String]()
+            staging.forEachEntry { aid, entry in
+                if !liveIds.contains(aid) || day > (entry.untilDay.safeOptionalInt ?? -1) {
+                    staleStaging.append(aid)
+                }
+            }
+            for aid in staleStaging { staging.delete(aid) }
         }
     }
 }

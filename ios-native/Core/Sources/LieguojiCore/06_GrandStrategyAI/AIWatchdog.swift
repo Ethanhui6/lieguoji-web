@@ -94,9 +94,13 @@ public enum AIWatchdog {
                 let progress = MarchProgress.sample(rec, travel: travel, cell: v.cell, day: day)
                 // A garrison at its post and an active reorganisation do not need a new route.
                 let standing = !isAtSea && st == "idle" && (travel.status == .arrived || travel.status == .halted)
-                let atPost = standing && (row.fieldString("decision") == "guarding" || row.fieldString("decision") == "staging")
+                let portStage = !r.regimes.portStaging.isNull ? r.regimes.portStaging[id] : JS.null
+                let atPortStaging = standing && !portStage.isNull
+                    && (portStage.untilDay.safeOptionalInt ?? -1) >= day
+                    && portStage.port.optionalString == v.province?.fieldString("id")
+                let atPost = standing && ((row.fieldString("decision") == "guarding" || row.fieldString("decision") == "staging")
                     && row.optFieldString("targetId") == v.province?.fieldString("id")
-                    && v.province?.fieldString("controller") == nid
+                    && v.province?.fieldString("controller") == nid || atPortStaging)
                 if progress.advancing || atPost || !r.reorganization.active[id].isNull {
                     stuckDays = 0
                 }
@@ -104,12 +108,33 @@ public enum AIWatchdog {
                 rec.stuckDays = JS.int(stuckDays); rec.seaRetreatDays = JS.int(seaRetreatDays)
                 if prev.isNull { unitsBook[key] = rec }
 
-                let triggerArmyReset = (stuckDays >= cfg.unitStuckDaysThreshold)
-                    || (!isAtSea && st != "retreating" && r.reorganization.active[id].isNull && (progress.overdue || progress.cycling))
+                let genuinelyStuck = (stuckDays >= cfg.unitStuckDaysThreshold)
                     || (seaRetreatDays >= cfg.seaRetreatMaxDays)
                     || (isAtSea && a.troops.asNumber < AIConfig.current.autoMerge.seaTinyTransportTroops && stuckDays >= 4)
+                    || (!isAtSea && st != "retreating" && r.reorganization.active[id].isNull && progress.overdue)
+                let cyclingOnly = !genuinelyStuck && !isAtSea && st != "retreating"
+                    && r.reorganization.active[id].isNull && progress.cycling
 
-                if triggerArmyReset {
+                if cyclingOnly {
+                    // 检测到往返徘徊但未卡死：不再清空锁放回同一套振荡逻辑，而是锁定当前有效目标强制走完！
+                    if travel.status == .moving, let endCell = travel.nodes.last, g.provinces.indices.contains(endCell) {
+                        let endProv = Int(g.provinces[endCell])
+                        if endProv >= 0 && endProv < soa.provinceCount {
+                            UnifiedMilitaryDirector.recordCommitment(
+                                r, armyId: id, targetProvinceIdx: endProv,
+                                authority: .operational, score: 75.0, commitDays: 8, day: day
+                            )
+                            if !r.armyAutonomy.isNull && !r.armyAutonomy.armies[id].isNull {
+                                r.armyAutonomy.armies[id].loopUntil = JS.int(day + 8)
+                            }
+                            rec.delete("routeCells")
+                            report.unstuckArmies += 1
+                            continue
+                        }
+                    }
+                }
+
+                if genuinelyStuck || cyclingOnly {
                     if standing && waitingForCarrier(r, id: id, nation: nid, day: day) {
                         rec.stuckDays = JS(0)
                         continue
@@ -118,6 +143,7 @@ public enum AIWatchdog {
                     if isAtSea && st == "retreating" { a.status = JS.str("idle") }
                     UnifiedMilitaryDirector.clearCommitment(r, armyId: id)
                     if !r.regimes.campaignOrders.isNull { r.regimes.campaignOrders.delete(id) }
+                    if !r.regimes.portStaging.isNull { r.regimes.portStaging.delete(id) }
                     if !r.regimes.mergingInto.isNull { r.regimes.mergingInto.delete(id) }
                     if !r.armyAutonomy.isNull && !r.armyAutonomy.armies[id].isNull {
                         let aRow = r.armyAutonomy.armies[id]

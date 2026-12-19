@@ -945,10 +945,14 @@ struct ProvinceSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             .frame(minHeight: 92)
             .background(GiltTokens.Palette.surfaceRaised, in: RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
-                    .strokeBorder(warn ? Theme.seal.opacity(0.45) : GiltTokens.Palette.cardTopRim, lineWidth: 0.85)
-            )
+            .overlay {
+                let shape = RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous)
+                if warn {
+                    shape.strokeBorder(Theme.seal.opacity(0.45), lineWidth: 0.85)
+                } else {
+                    shape.strokeBorder(GiltTokens.Palette.cardTopRim, lineWidth: 0.85)
+                }
+            }
             .contentShape(RoundedRectangle(cornerRadius: GiltTokens.Radius.control, style: .continuous))
         }
         .buttonStyle(.giltStandard)

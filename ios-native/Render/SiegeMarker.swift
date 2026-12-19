@@ -305,16 +305,25 @@ struct ContactMarkerLayout {
         // Recomputing the direction after every push can swap two ranks
         // under a tiny zoom change. Keep the original axis for all sweeps.
         guard !projected || crowded else { return }
+        // The ordinary field pass precedes all siege projections. Without
+        // gate slots the second pass also gives both members equal weight.
+        let uniform = !projected || projectionIndex.isEmpty
         for _ in 0..<(projected ? 12 : 4) {
             var moved = false
             for pair in neighbors {
                 let d = members[pair.j].point - members[pair.i].point
                 let gap = pair.spacing - (d.x * pair.axis.x + d.y * pair.axis.y)
                 guard gap > 0.0001 else { continue }
-                let a = members[pair.i].mobility, b = members[pair.j].mobility
-                let shift = pair.axis * (gap * pair.weight / max(0.25, a + b))
-                members[pair.i].point -= shift * a
-                members[pair.j].point += shift * b
+                if uniform {
+                    let shift = pair.axis * ((gap * pair.weight) * 0.5)
+                    members[pair.i].point -= shift
+                    members[pair.j].point += shift
+                } else {
+                    let a = members[pair.i].mobility, b = members[pair.j].mobility
+                    let shift = pair.axis * (gap * pair.weight / max(0.25, a + b))
+                    members[pair.i].point -= shift * a
+                    members[pair.j].point += shift * b
+                }
                 moved = true
             }
             if !moved { break }
